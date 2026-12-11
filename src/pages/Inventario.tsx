@@ -1,15 +1,15 @@
 // Pantalla «Inventario» (/inventario): existencias por sucursal con mínimos, registro inmutable de movimientos
 // (bitácora en Supabase), alta de movimientos, catálogo de productos con medidas por caja y recepción de traspasos.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle, Boxes, Check, CheckCircle2, ClipboardList, ClipboardPen, Download, History, Inbox, Info, Layers, Lock,
   Package, PackageCheck, PackageMinus, PackageOpen, PackagePlus, PackageX, Pencil, Plus, RefreshCw, Ruler, Scale, Search,
   SlidersHorizontal, Truck, Warehouse, X,
 } from 'lucide-react'
 import {
-  apiInventario, type Existencia, type Inventario as DatosInventario, type MovimientoInventario, type Producto,
-  type Sucursal, type TipoMovimiento,
+  apiCarga, apiInventario, type Existencia, type Inventario as DatosInventario, type ModeloVehiculo,
+  type MovimientoInventario, type Producto, type RecepcionPendiente, type Sucursal, type TipoMovimiento,
 } from '../lib/api'
 import { TZ, fmtFechaHora, fmtKg, fmtNum, hoyMX } from '../lib/format'
 import { useCarga } from '../lib/useCarga'
@@ -57,6 +57,17 @@ const AYUDA_TIPO: Record<TipoManual, string> = {
   salida: 'Resta cajas (venta, merma, consumo). No puede dejar negativo.',
   ajuste: 'Fija la existencia al conteo físico y registra la diferencia.',
 }
+
+/** Topes del backend (migración 20261210010000: CHECK de productos, guardar_producto, registrar_movimiento,
+ *  fijar_minimo y mover_inventario). Si cambian allá, cámbialos aquí. */
+const LIMITES_PRODUCTO = { medidaMaxCm: 400, pesoMaxKg: 2000, apiladoMax: 20 } as const
+const LIMITES_MOV = { cantidadMax: 1_000_000, minimoMax: 1_000_000, existenciaMax: 1_000_000_000 } as const
+/** El contrato `inventario` solo entrega los movimientos más recientes (limit 300). */
+const LIMITE_MOVIMIENTOS = 300
+
+/** Ejecuta una mutación que devuelve el inventario completo; aplica la respuesta solo si sigue siendo la más nueva. */
+type Mutar = (fn: () => Promise<DatosInventario>) => Promise<DatosInventario>
+const NOOP = () => {}
 
 interface FiltrosEx { sucursal: string; busqueda: string; soloBajo: boolean }
 interface FiltrosRegistro { tipo: '' | TipoMovimiento; sucursal: string; producto: string; texto: string }
@@ -143,7 +154,7 @@ function celdaCsv(v: string | number) {
   return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
-function descargarCsv(movs: MovimientoInventario[]) {
+function descargarCsv(movs: MovimientoInventario[], truncado: boolean) {
   const encabezado = [
     'Fecha y hora (CDMX)', 'Creado en (UTC)', 'Tipo', 'Sucursal', 'SKU', 'Descripción', 'Cantidad (cajas)',
     'Existencia resultante', 'Unidad', 'Folio', 'Nota', 'ID',
@@ -157,7 +168,7 @@ function descargarCsv(movs: MovimientoInventario[]) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `registro-inventario-${hoyMX()}.csv`
+  a.download = `registro-inventario-${truncado ? `ultimos-${LIMITE_MOVIMIENTOS}-movimientos-` : ''}${hoyMX()}.csv`
   document.body.appendChild(a)
   a.click()
   a.remove()
@@ -169,7 +180,46 @@ function descargarCsv(movs: MovimientoInventario[]) {
 // ---------------------------------------------------------------------------------------------
 
 function PantallaInventario() {
-  const { data, setData, error, cargando, recargar } = useCarga(() => apiInventario.inventario(), [])
+  // useCarga solo hace la carga inicial. Las recargas y mutaciones pasan por un contador de versión propio para que una
+  // respuesta que llega tarde (recarga vieja o mutación anterior) no pise datos más nuevos.
+  const { data, setData, error: errorInicial, cargando: cargandoInicial } = useCarga(() => apiInventario.inventario(), [])
+  const ver = useRef(0)
+  const turnoRec = useRef(0)
+  const [recargando, setRecargando] = useState(false)
+  const [errorRec, setErrorRec] = useState<string | null>(null)
+  const recargar = useCallback(async () => {
+    const v = ++ver.current
+    const t = ++turnoRec.current
+    setRecargando(true)
+    try {
+      const inv = await apiInventario.inventario()
+      if (v === ver.current) {
+        setData(inv)
+        setErrorRec(null)
+      }
+    } catch (e) {
+      if (v === ver.current) setErrorRec(mensajeDe(e))
+    } finally {
+      if (t === turnoRec.current) setRecargando(false)
+    }
+  }, [setData])
+  const mutar = useCallback<Mutar>(
+    async (fn) => {
+      const v = ++ver.current
+      const inv = await fn()
+      if (v === ver.current) {
+        setData(inv)
+        setErrorRec(null) // datos frescos: el error de una recarga anterior ya no aplica
+      } else {
+        // Llegó tarde: otra operación empezó después. No se pisa; se pide una foto nueva para converger.
+        void recargar()
+      }
+      return inv
+    },
+    [setData, recargar],
+  )
+  const error = data ? errorRec : errorRec ?? errorInicial
+  const cargando = cargandoInicial || recargando
   const [params, setParams] = useSearchParams()
   const pq = params.get('pestana')
   const activa: Pestana = PESTANAS.some((p) => p.id === pq) ? (pq as Pestana) : 'existencias'
@@ -191,12 +241,11 @@ function PantallaInventario() {
   const [presel, setPresel] = useState<Preseleccion>({ sucursal: '', producto: '', n: 0 })
 
   const ix = useMemo(() => (data ? indexar(data) : null), [data])
-  const aplicar = useCallback((inv: DatosInventario) => setData(inv), [setData])
   const fijarMinimo = useCallback(
     async (sucursal: string, producto: string, minimo: number) => {
-      aplicar(await apiInventario.fijarMinimo(sucursal, producto, minimo))
+      await mutar(() => apiInventario.fijarMinimo(sucursal, producto, minimo))
     },
-    [aplicar],
+    [mutar],
   )
 
   const hoy = hoyMX()
@@ -212,7 +261,7 @@ function PantallaInventario() {
       acciones={
         <>
           <EtiquetaDemo>Datos ficticios (demo)</EtiquetaDemo>
-          <Boton variante="secundario" icono={<RefreshCw size={16} aria-hidden />} cargando={cargando && !!data} onClick={() => void recargar()}>
+          <Boton variante="secundario" icono={<RefreshCw size={16} aria-hidden />} cargando={recargando || (cargandoInicial && !!data)} onClick={() => void recargar()}>
             Actualizar
           </Boton>
         </>
@@ -235,6 +284,11 @@ function PantallaInventario() {
 
   const pendientes = data.recepciones_pendientes.length
   const ultimo = data.movimientos[0]
+  // Los movimientos vienen del más nuevo al más viejo y truncados a 300: el conteo de hoy solo es exacto si el más
+  // viejo cargado ya es de otro día; si no, es un mínimo.
+  const masViejo = data.movimientos[data.movimientos.length - 1]
+  const hoyIncompleto =
+    data.movimientos.length >= LIMITE_MOVIMIENTOS && !!masViejo && fDiaMX.format(new Date(masViejo.creado_en)) === hoy
 
   return (
     <div className="inv-pagina">
@@ -269,8 +323,14 @@ function PantallaInventario() {
         <Kpi
           titulo="Movimientos de hoy"
           icono={<ClipboardList size={16} aria-hidden />}
-          valor={fmtNum(movHoy)}
-          detalle={ultimo ? `Último: ${fmtFechaHora(ultimo.creado_en)}` : 'Sin movimientos registrados'}
+          valor={hoyIncompleto ? `${fmtNum(movHoy)}+` : fmtNum(movHoy)}
+          detalle={
+            hoyIncompleto
+              ? `Al menos ${fmtNum(movHoy)} (solo se cargan los últimos ${fmtNum(LIMITE_MOVIMIENTOS)}) · Último: ${fmtFechaHora(ultimo.creado_en)}`
+              : ultimo
+                ? `Último: ${fmtFechaHora(ultimo.creado_en)}`
+                : 'Sin movimientos registrados'
+          }
         />
       </div>
 
@@ -297,13 +357,13 @@ function PantallaInventario() {
           <PanelRegistro d={data} ix={ix} filtros={filtrosReg} setFiltros={setFiltrosReg} />
         </Panel>
         <Panel id="movimiento" activa={activa}>
-          <PanelMovimiento d={data} ix={ix} presel={presel} onHecho={aplicar} />
+          <PanelMovimiento d={data} ix={ix} presel={presel} mutar={mutar} />
         </Panel>
         <Panel id="productos" activa={activa}>
-          <PanelProductos d={data} ix={ix} onHecho={aplicar} />
+          <PanelProductos d={data} ix={ix} mutar={mutar} />
         </Panel>
         <Panel id="recepciones" activa={activa}>
-          <PanelRecepciones d={data} onHecho={aplicar} onVerRegistro={() => {
+          <PanelRecepciones d={data} mutar={mutar} onVerRegistro={() => {
             setFiltrosReg({ ...FILTROS_REG_VACIOS, tipo: 'recepcion' })
             cambiar('registro')
           }} />
@@ -419,6 +479,28 @@ function Exito({ children, onCerrar }: { children: ReactNode; onCerrar?: () => v
   )
 }
 
+/**
+ * Campo con su error FUERA del <label> de Campo: así el error no se suma al nombre accesible del control (solo llega
+ * por aria-describedby) y se anuncia en una región aria-live que siempre existe.
+ */
+function CampoValidado({
+  etiqueta, ayuda, error, idError, children,
+}: { etiqueta: ReactNode; ayuda?: ReactNode; error?: string | null; idError: string; children: ReactNode }) {
+  return (
+    <div className="inv-campo">
+      <Campo etiqueta={etiqueta} ayuda={ayuda}>{children}</Campo>
+      <p className="inv-campo-error" id={idError} aria-live="polite">
+        {error ? (
+          <>
+            <AlertTriangle size={14} aria-hidden />
+            <span>{error}</span>
+          </>
+        ) : null}
+      </p>
+    </div>
+  )
+}
+
 /** Mínimo editable en línea: botón "Mín. N" → campo numérico (Enter guarda, Esc cancela). */
 function EditorMinimo({ minimo, contexto, onGuardar }: { minimo: number; contexto: string; onGuardar: (n: number) => Promise<void> }) {
   const [editando, setEditando] = useState(false)
@@ -450,6 +532,10 @@ function EditorMinimo({ minimo, contexto, onGuardar }: { minimo: number; context
     const n = Number(valor)
     if (valor.trim() === '' || !Number.isInteger(n) || n < 0) {
       setError('Escribe un número entero de 0 o más.')
+      return
+    }
+    if (n > LIMITES_MOV.minimoMax) {
+      setError(`Máximo ${fmtNum(LIMITES_MOV.minimoMax)} cajas.`)
       return
     }
     if (n === minimo) {
@@ -493,6 +579,7 @@ function EditorMinimo({ minimo, contexto, onGuardar }: { minimo: number; context
         ref={input}
         type="number"
         min={0}
+        max={LIMITES_MOV.minimoMax}
         step={1}
         inputMode="numeric"
         className="rc-input inv-minimo-input"
@@ -567,8 +654,39 @@ function PanelExistencias({
   })
   const hayFiltros = !!filtros.busqueda || filtros.soloBajo
 
+  // Al guardar un mínimo se anuncia el resultado; si la fila desaparece (filtro «Solo bajo mínimo») el foco, que se
+  // quedaría en <body>, se lleva a la tabla para que el teclado y el lector de pantalla no pierdan su lugar.
+  const [avisoMin, setAvisoMin] = useState('')
+  const resultados = useRef<HTMLDivElement>(null)
+  const reenfocar = useRef(false)
+  const guardarMinimo = async (s: string, p: string, n: number) => {
+    await onMinimo(s, p, n)
+    const prod = ix.productoPorId.get(p)
+    const sucN = ix.sucursalPorId.get(s)?.nombre ?? ''
+    const sigueBajo = bajoMinimo(ix.ex(s, p).existencia, n)
+    const seOculta =
+      filtros.soloBajo &&
+      !sigueBajo &&
+      (!!suc || !ix.sucursales.some((o) => o.id !== s && bajoMinimo(ix.ex(o.id, p).existencia, ix.ex(o.id, p).minimo)))
+    reenfocar.current = true
+    setAvisoMin(
+      `Mínimo de ${prod?.sku ?? 'producto'} en ${sucN} guardado: ${fmtCajas(n)}. ` +
+        (sigueBajo ? 'Está bajo mínimo.' : seOculta ? 'Ya no está bajo mínimo; se quitó de la lista filtrada.' : 'No está bajo mínimo.'),
+    )
+  }
+  useEffect(() => {
+    if (!reenfocar.current) return
+    reenfocar.current = false
+    const a = document.activeElement
+    if (!a || a === document.body || !a.isConnected) {
+      const destino = resultados.current?.querySelector<HTMLElement>('.inv-envoltura') ?? resultados.current
+      destino?.focus()
+    }
+  })
+
   return (
     <div className="rc-pila">
+      <p className="sr-only" role="status">{avisoMin}</p>
       <div className="inv-filtros">
         <Campo etiqueta="Sucursal">
           <select value={suc?.id ?? ''} onChange={(e) => setFiltros({ ...filtros, sucursal: e.target.value })}>
@@ -594,24 +712,26 @@ function PanelExistencias({
         {suc ? ` en ${suc.nombre}` : ' en todas las sucursales'}. Toca «Mín.» para cambiar el mínimo de una sucursal.
       </p>
 
-      {filas.length === 0 ? (
-        <Vacio
-          icono={<Search size={28} aria-hidden />}
-          titulo={ix.productos.length === 0 ? 'Aún no hay productos' : 'Ningún producto coincide'}
-          texto={ix.productos.length === 0 ? 'Da de alta productos en la pestaña «Productos».' : 'Cambia la búsqueda o quita el filtro de bajo mínimo.'}
-          accion={
-            hayFiltros ? (
-              <Boton variante="secundario" tam="sm" onClick={() => setFiltros({ ...filtros, busqueda: '', soloBajo: false })}>
-                Quitar filtros
-              </Boton>
-            ) : undefined
-          }
-        />
-      ) : suc ? (
-        <TablaSucursal ix={ix} suc={suc} filas={filas} onMinimo={onMinimo} onMovimiento={onMovimiento} onRegistro={onRegistro} />
-      ) : (
-        <TablaMatriz ix={ix} filas={filas} onMinimo={onMinimo} onMovimiento={onMovimiento} onRegistro={onRegistro} />
-      )}
+      <div ref={resultados} tabIndex={-1} className="inv-resultados">
+        {filas.length === 0 ? (
+          <Vacio
+            icono={<Search size={28} aria-hidden />}
+            titulo={ix.productos.length === 0 ? 'Aún no hay productos' : 'Ningún producto coincide'}
+            texto={ix.productos.length === 0 ? 'Da de alta productos en la pestaña «Productos».' : 'Cambia la búsqueda o quita el filtro de bajo mínimo.'}
+            accion={
+              hayFiltros ? (
+                <Boton variante="secundario" tam="sm" onClick={() => setFiltros({ ...filtros, busqueda: '', soloBajo: false })}>
+                  Quitar filtros
+                </Boton>
+              ) : undefined
+            }
+          />
+        ) : suc ? (
+          <TablaSucursal ix={ix} suc={suc} filas={filas} onMinimo={guardarMinimo} onMovimiento={onMovimiento} onRegistro={onRegistro} />
+        ) : (
+          <TablaMatriz ix={ix} filas={filas} onMinimo={guardarMinimo} onMovimiento={onMovimiento} onRegistro={onRegistro} />
+        )}
+      </div>
     </div>
   )
 }
@@ -794,6 +914,7 @@ function PanelRegistro({
     [d.movimientos, filtros, q],
   )
   const hayFiltros = !!(filtros.tipo || filtros.sucursal || filtros.producto || filtros.texto)
+  const truncado = d.movimientos.length >= LIMITE_MOVIMIENTOS
 
   return (
     <div className="rc-pila">
@@ -802,7 +923,10 @@ function PanelRegistro({
         <div>
           <strong>Registro inmutable guardado en Supabase.</strong> Cada entrada, salida, ajuste, carga, descarga y recepción
           queda asentada con la existencia resultante; no se edita ni se borra. Para corregir, registra un ajuste. Se muestran
-          los {fmtNum(d.movimientos.length)} movimientos más recientes.
+          los {fmtNum(d.movimientos.length)} movimientos más recientes
+          {truncado
+            ? ` (el máximo que entrega la consulta). El historial completo se conserva en Supabase; la búsqueda y la descarga CSV solo cubren estos ${fmtNum(LIMITE_MOVIMIENTOS)}.`
+            : '.'}
         </div>
       </div>
 
@@ -844,8 +968,15 @@ function PanelRegistro({
               Limpiar filtros
             </Boton>
           )}
-          <Boton variante="secundario" tam="sm" icono={<Download size={15} aria-hidden />} disabled={filtrados.length === 0} onClick={() => descargarCsv(filtrados)}>
-            Descargar CSV
+          <Boton
+            variante="secundario"
+            tam="sm"
+            icono={<Download size={15} aria-hidden />}
+            disabled={filtrados.length === 0}
+            title={truncado ? `Incluye solo los últimos ${fmtNum(LIMITE_MOVIMIENTOS)} movimientos cargados` : undefined}
+            onClick={() => descargarCsv(filtrados, truncado)}
+          >
+            {truncado ? `Descargar CSV (últimos ${fmtNum(LIMITE_MOVIMIENTOS)} movimientos)` : 'Descargar CSV'}
           </Boton>
         </div>
       </div>
@@ -889,8 +1020,17 @@ function PanelRegistro({
                     <td className="inv-nowrap">
                       {m.unidad || m.folio ? (
                         <>
-                          {m.unidad && <span className="inv-unidad"><Truck size={13} aria-hidden />{m.unidad}</span>}
-                          {m.folio && <span className="rc-folio inv-folio">{m.folio}</span>}
+                          {m.unidad && (
+                            <Link className="inv-unidad" to={`/carga/${encodeURIComponent(m.unidad)}`} aria-label={`Ver carga de ${m.unidad}`}>
+                              <Truck size={13} aria-hidden />
+                              {m.unidad}
+                            </Link>
+                          )}
+                          {m.folio && (
+                            <Link className="rc-folio inv-folio" to={`/traspasos?folio=${encodeURIComponent(m.folio)}`} aria-label={`Ver traspaso ${m.folio}`}>
+                              {m.folio}
+                            </Link>
+                          )}
                         </>
                       ) : (
                         <span className="rc-muted">—</span>
@@ -913,9 +1053,10 @@ function PanelRegistro({
 // ---------------------------------------------------------------------------------------------
 
 function PanelMovimiento({
-  d, ix, presel, onHecho,
-}: { d: DatosInventario; ix: Indices; presel: Preseleccion; onHecho: (inv: DatosInventario) => void }) {
-  const [sucursal, setSucursal] = useState('')
+  d, ix, presel, mutar,
+}: { d: DatosInventario; ix: Indices; presel: Preseleccion; mutar: Mutar }) {
+  /** null = sucursal predeterminada (la primera: CEDIS); '' = hay que elegirla (llegó desde la matriz sin sucursal). */
+  const [sucursal, setSucursal] = useState<string | null>(null)
   const [producto, setProducto] = useState('')
   const [tipo, setTipo] = useState<TipoManual>('entrada')
   const [cantidad, setCantidad] = useState('')
@@ -926,19 +1067,31 @@ function PanelMovimiento({
   const [exito, setExito] = useState<string | null>(null)
   const refCantidad = useRef<HTMLInputElement>(null)
   const refProducto = useRef<HTMLSelectElement>(null)
+  const refSucursal = useRef<HTMLSelectElement>(null)
 
   useEffect(() => {
     if (presel.n === 0) return
-    if (presel.sucursal) setSucursal(presel.sucursal)
+    // Sin sucursal (desde la matriz «Todas») se limpia la selección: no se arrastra la anterior ni el CEDIS por defecto.
+    setSucursal(presel.sucursal || '')
     if (presel.producto) setProducto(presel.producto)
     setExito(null)
     setError(null)
     setIntentado(false)
-    refCantidad.current?.focus()
+    const destino = presel.sucursal ? refCantidad : refSucursal
+    // La pestaña se muestra en el mismo cambio (puede llegar un poco después): se enfoca en cuanto el campo es visible.
+    let intentos = 0
+    let t = 0
+    const enfocar = () => {
+      const el = destino.current
+      if (el && el.getClientRects().length > 0) el.focus()
+      else if (++intentos < 20) t = window.setTimeout(enfocar, 25)
+    }
+    t = window.setTimeout(enfocar, 0)
+    return () => window.clearTimeout(t)
   }, [presel])
 
-  const sucEf = sucursal && ix.sucursalPorId.has(sucursal) ? sucursal : ix.sucursales[0]?.id ?? ''
-  const suc = ix.sucursalPorId.get(sucEf) ?? null
+  const sucEf = sucursal === '' ? '' : sucursal && ix.sucursalPorId.has(sucursal) ? sucursal : ix.sucursales[0]?.id ?? ''
+  const suc = sucEf ? ix.sucursalPorId.get(sucEf) ?? null : null
   const prod = producto ? ix.productoPorId.get(producto) ?? null : null
   const actual = suc && prod ? ix.ex(suc.id, prod.id) : null
   const n = cantidad.trim() === '' ? NaN : Number(cantidad)
@@ -949,8 +1102,17 @@ function PanelMovimiento({
   else if (!entero) errCantidad = 'Usa un número entero de cajas.'
   else if (tipo !== 'ajuste' && n <= 0) errCantidad = 'La cantidad debe ser mayor que 0.'
   else if (tipo === 'ajuste' && n < 0) errCantidad = 'La nueva existencia no puede ser negativa.'
+  else if (n > LIMITES_MOV.cantidadMax)
+    errCantidad = tipo === 'ajuste'
+      ? `Máximo ${fmtNum(LIMITES_MOV.cantidadMax)} cajas.`
+      : `Máximo ${fmtNum(LIMITES_MOV.cantidadMax)} cajas por movimiento.`
   else if (tipo === 'salida' && actual && n > actual.existencia)
     errCantidad = `No alcanza: solo hay ${fmtCajas(actual.existencia)} en ${suc?.nombre}. Una salida no puede dejar el inventario en negativo.`
+  else if (tipo === 'entrada' && actual && actual.existencia + n > LIMITES_MOV.existenciaMax)
+    errCantidad = `La existencia no puede pasar de ${fmtNum(LIMITES_MOV.existenciaMax)} cajas.`
+  else if (tipo === 'ajuste' && actual && n === actual.existencia)
+    errCantidad = `La existencia ya es ${fmtCajas(actual.existencia)}: no hay diferencia que ajustar.`
+  const errSucursal = !suc ? 'Elige una sucursal.' : null
   const errProducto = !prod ? 'Elige un producto.' : null
   const mostrarErrCantidad = !!errCantidad && (intentado || cantidad.trim() !== '')
 
@@ -963,18 +1125,23 @@ function PanelMovimiento({
     setIntentado(true)
     setExito(null)
     setError(null)
-    if (errProducto) {
+    if (errSucursal || !suc) {
+      refSucursal.current?.focus()
+      return
+    }
+    if (errProducto || !prod) {
       refProducto.current?.focus()
       return
     }
-    if (errCantidad || !suc || !prod) {
+    if (errCantidad) {
       refCantidad.current?.focus()
       return
     }
     setEnviando(true)
     try {
-      const inv = await apiInventario.registrarMovimiento({ sucursal: suc.id, producto: prod.id, tipo, cantidad: n, nota: nota.trim() || null })
-      onHecho(inv)
+      const inv = await mutar(() =>
+        apiInventario.registrarMovimiento({ sucursal: suc.id, producto: prod.id, tipo, cantidad: n, nota: nota.trim() || null }),
+      )
       const nueva = inv.existencias.find((x) => x.sucursal_id === suc.id && x.producto_id === prod.id)
       const exNueva = nueva ? Number(nueva.existencia) : resultante ?? 0
       const que = `${prod.sku} (${prod.descripcion}) en ${suc.nombre}`
@@ -1005,14 +1172,21 @@ function PanelMovimiento({
         {error && <ErrorCaja mensaje={error} />}
 
         <div className="rc-form-grid">
-          <Campo etiqueta="Sucursal">
-            <select value={sucEf} onChange={(e) => setSucursal(e.target.value)}>
+          <CampoValidado etiqueta="Sucursal" idError="inv-mov-err-suc" error={intentado ? errSucursal : null}>
+            <select
+              ref={refSucursal}
+              value={sucEf}
+              aria-invalid={intentado && errSucursal ? true : undefined}
+              aria-describedby={intentado && errSucursal ? 'inv-mov-err-suc' : undefined}
+              onChange={(e) => setSucursal(e.target.value)}
+            >
+              {sucEf === '' && <option value="">Elige una sucursal…</option>}
               {ix.sucursales.map((s) => (
                 <option key={s.id} value={s.id}>{s.nombre}{s.tipo === 'cedis' ? ' (CEDIS)' : ''}</option>
               ))}
             </select>
-          </Campo>
-          <Campo etiqueta="Producto" ayuda={intentado && errProducto ? <span className="inv-campo-error" id="inv-mov-err-prod">{errProducto}</span> : undefined}>
+          </CampoValidado>
+          <CampoValidado etiqueta="Producto" idError="inv-mov-err-prod" error={intentado ? errProducto : null}>
             <select
               ref={refProducto}
               value={prod?.id ?? ''}
@@ -1023,11 +1197,12 @@ function PanelMovimiento({
               <option value="">Elige un producto…</option>
               {ix.productos.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.sku} — {p.descripcion} ({fmtNum(ix.ex(sucEf, p.id).existencia)} en existencia)
+                  {p.sku} — {p.descripcion}
+                  {sucEf ? ` (${fmtNum(ix.ex(sucEf, p.id).existencia)} en existencia)` : ''}
                 </option>
               ))}
             </select>
-          </Campo>
+          </CampoValidado>
         </div>
 
         <fieldset className="inv-tipos">
@@ -1048,14 +1223,14 @@ function PanelMovimiento({
         </fieldset>
 
         <div className="rc-form-grid">
-          <Campo
+          <CampoValidado
             etiqueta={tipo === 'ajuste' ? 'Nueva existencia (cajas)' : 'Cantidad (cajas)'}
+            idError="inv-mov-err-cant"
+            error={mostrarErrCantidad ? errCantidad : null}
             ayuda={
-              mostrarErrCantidad ? (
-                <span className="inv-campo-error" id="inv-mov-err-cant">{errCantidad}</span>
-              ) : tipo === 'ajuste' ? (
-                'Escribe lo que contaste físicamente; se registra la diferencia.'
-              ) : undefined
+              tipo === 'ajuste'
+                ? 'Escribe lo que contaste físicamente; se registra la diferencia.'
+                : `Máximo ${fmtNum(LIMITES_MOV.cantidadMax)} cajas por movimiento.`
             }
           >
             <input
@@ -1063,13 +1238,14 @@ function PanelMovimiento({
               type="number"
               inputMode="numeric"
               min={tipo === 'ajuste' ? 0 : 1}
+              max={LIMITES_MOV.cantidadMax}
               step={1}
               value={cantidad}
               aria-invalid={mostrarErrCantidad ? true : undefined}
               aria-describedby={mostrarErrCantidad ? 'inv-mov-err-cant' : undefined}
               onChange={(e) => setCantidad(e.target.value)}
             />
-          </Campo>
+          </CampoValidado>
           <Campo etiqueta="Nota (opcional)" ayuda="Motivo, documento o referencia. Queda en el registro.">
             <input type="text" maxLength={240} value={nota} placeholder={tipo === 'ajuste' ? 'Conteo físico del turno…' : 'Factura, merma, devolución…'} onChange={(e) => setNota(e.target.value)} />
           </Campo>
@@ -1118,8 +1294,11 @@ function PanelMovimiento({
                 <AlertTriangle size={15} aria-hidden /> Quedará bajo mínimo (mín. {fmtNum(actual.minimo)}).
               </p>
             )}
-            {resultante != null && delta === 0 && tipo === 'ajuste' && (
-              <p className="inv-previa-nota"><Info size={15} aria-hidden /> Se asentará un conteo sin diferencia.</p>
+            {tipo === 'ajuste' && entero && n === actual.existencia && (
+              // registrar_movimiento rechaza un ajuste con diferencia 0 (y el registro exige cantidad ≠ 0): no se envía.
+              <p className="inv-previa-nota">
+                <Info size={15} aria-hidden /> La existencia ya es {fmtCajas(actual.existencia)}: no hay diferencia que ajustar.
+              </p>
             )}
             <dl className="inv-previa-datos">
               <div><dt>Mínimo</dt><dd>{fmtCajas(actual.minimo)}</dd></div>
@@ -1152,7 +1331,7 @@ function PanelMovimiento({
 // 4) Productos
 // ---------------------------------------------------------------------------------------------
 
-function PanelProductos({ d, ix, onHecho }: { d: DatosInventario; ix: Indices; onHecho: (inv: DatosInventario) => void }) {
+function PanelProductos({ d, ix, mutar }: { d: DatosInventario; ix: Indices; mutar: Mutar }) {
   const [busqueda, setBusqueda] = useState('')
   const [modal, setModal] = useState<{ producto: Producto | null; n: number } | null>(null)
   const [exito, setExito] = useState<string | null>(null)
@@ -1235,9 +1414,9 @@ function PanelProductos({ d, ix, onHecho }: { d: DatosInventario; ix: Indices; o
           key={`${modal.producto?.id ?? 'nuevo'}-${modal.n}`}
           producto={modal.producto}
           productos={d.productos}
+          mutar={mutar}
           onCerrar={cerrar}
-          onGuardado={(inv, msj) => {
-            onHecho(inv)
+          onGuardado={(msj) => {
             setExito(msj)
             setModal(null)
           }}
@@ -1262,45 +1441,119 @@ function borradorDe(p: Producto | null): BorradorProducto {
   }
 }
 
+const fmtLim = (n: number) => n.toLocaleString('es-MX')
+
 function validarProducto(b: BorradorProducto, productos: Producto[], id: string | null) {
   const e: Partial<Record<keyof BorradorProducto, string>> = {}
-  const sku = b.sku.trim()
+  const sku = b.sku.trim().toUpperCase() // el backend lo guarda con upper(trim(sku))
   if (!sku) e.sku = 'El SKU es obligatorio.'
   else if (sku.length > 40) e.sku = 'Máximo 40 caracteres.'
-  else if (productos.some((p) => p.id !== id && p.sku.trim().toLowerCase() === sku.toLowerCase())) e.sku = 'Ya existe un producto con ese SKU.'
+  else if (productos.some((p) => p.id !== id && p.sku.trim().toUpperCase() === sku)) e.sku = 'Ya existe un producto con ese SKU.'
   if (!b.descripcion.trim()) e.descripcion = 'La descripción es obligatoria.'
   for (const k of ['largo_cm', 'ancho_cm', 'alto_cm'] as const) {
     const v = numero(b[k])
     if (!Number.isFinite(v) || v <= 0) e[k] = 'Mayor que 0 cm.'
-    else if (v > 1500) e[k] = 'Máximo 1500 cm.'
+    else if (v > LIMITES_PRODUCTO.medidaMaxCm) e[k] = `Máximo ${fmtLim(LIMITES_PRODUCTO.medidaMaxCm)} cm.`
   }
   const peso = numero(b.peso_kg)
   if (!Number.isFinite(peso) || peso <= 0) e.peso_kg = 'Mayor que 0 kg.'
-  else if (peso > 5000) e.peso_kg = 'Máximo 5000 kg por caja.'
+  else if (peso > LIMITES_PRODUCTO.pesoMaxKg) e.peso_kg = `Máximo ${fmtLim(LIMITES_PRODUCTO.pesoMaxKg)} kg por caja.`
   if (b.apilable) {
     const m = Number(b.max_apilado)
-    if (!Number.isInteger(m) || m < 1 || m > 50) e.max_apilado = 'Entero de 1 a 50.'
+    if (!Number.isInteger(m) || m < 1 || m > LIMITES_PRODUCTO.apiladoMax) e.max_apilado = `Entero de 1 a ${LIMITES_PRODUCTO.apiladoMax}.`
   }
   return e
 }
 
+// Catálogo de modelos de vehículo (solo lectura) para avisar si una caja cabe en alguno. Se pide una vez y se reutiliza.
+let modelosCache: Promise<ModeloVehiculo[]> | null = null
+function cargarModelos() {
+  if (!modelosCache) {
+    modelosCache = apiCarga.modelosVehiculo().catch((e: unknown) => {
+      modelosCache = null // si falla, el siguiente intento vuelve a consultar
+      throw e
+    })
+  }
+  return modelosCache
+}
+
+/** Modelos donde cabe UNA caja (cm), como en empaque.ts y caja_cabe: largo y ancho pueden girar; el alto no. */
+function modelosDondeCabe(modelos: ModeloVehiculo[], l: number, a: number, h: number, peso: number) {
+  const eps = 0.01
+  return modelos.filter((m) => {
+    const L = Number(m.largo_m) * 100
+    const A = Number(m.ancho_m) * 100
+    const H = Number(m.alto_m) * 100
+    const planta = (l <= L + eps && a <= A + eps) || (a <= L + eps && l <= A + eps)
+    const aguanta = !Number.isFinite(peso) || peso <= Number(m.capacidad_kg)
+    return planta && h <= H + eps && aguanta
+  })
+}
+
+function AvisoCabe({ modelos, l, a, h, peso }: { modelos: ModeloVehiculo[] | 'error' | null; l: number; a: number; h: number; peso: number }) {
+  const medidas = [l, a, h].every((v) => Number.isFinite(v) && v > 0)
+  let contenido: ReactNode = null
+  let clase = 'inv-cabe'
+  if (!medidas) contenido = null
+  else if (modelos == null) contenido = <><Info size={15} aria-hidden /><span>Revisando en qué modelos de la flota cabe…</span></>
+  else if (modelos === 'error')
+    contenido = <><Info size={15} aria-hidden /><span>No se pudo revisar en qué modelos de la flota cabe esta caja.</span></>
+  else {
+    const caben = modelosDondeCabe(modelos, l, a, h, peso)
+    if (caben.length === 0) {
+      clase += ' is-no'
+      contenido = (
+        <>
+          <AlertTriangle size={15} aria-hidden />
+          <span>
+            <strong>No cabe en ningún modelo de la flota.</strong> No se podrá subir a ninguna unidad; revisa las medidas
+            {Number.isFinite(peso) ? ' y el peso' : ''}. Puedes guardarlo de todos modos.
+          </span>
+        </>
+      )
+    } else {
+      contenido = (
+        <>
+          <Truck size={15} aria-hidden />
+          <span>
+            <strong>Cabe en:</strong> {caben.map((m) => m.nombre).join(', ')}
+            {caben.length < modelos.length ? ` (${fmtNum(caben.length)} de ${fmtNum(modelos.length)} modelos)` : ' (todos los modelos)'}.
+          </span>
+        </>
+      )
+    }
+  }
+  return (
+    <p className={clase} aria-live="polite">
+      {contenido}
+    </p>
+  )
+}
+
 function ModalProducto({
-  producto, productos, onCerrar, onGuardado,
-}: { producto: Producto | null; productos: Producto[]; onCerrar: () => void; onGuardado: (inv: DatosInventario, mensaje: string) => void }) {
+  producto, productos, mutar, onCerrar, onGuardado,
+}: { producto: Producto | null; productos: Producto[]; mutar: Mutar; onCerrar: () => void; onGuardado: (mensaje: string) => void }) {
   const [b, setB] = useState<BorradorProducto>(() => borradorDe(producto))
   const [intentado, setIntentado] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [modelos, setModelos] = useState<ModeloVehiculo[] | 'error' | null>(null)
+  useEffect(() => {
+    let vivo = true
+    cargarModelos().then(
+      (m) => vivo && setModelos(m),
+      () => vivo && setModelos('error'),
+    )
+    return () => {
+      vivo = false
+    }
+  }, [])
   const errores = validarProducto(b, productos, producto?.id ?? null)
   const vol = [numero(b.largo_cm), numero(b.ancho_cm), numero(b.alto_cm)].every((v) => Number.isFinite(v) && v > 0)
     ? volumenCajaM3({ largo_cm: numero(b.largo_cm), ancho_cm: numero(b.ancho_cm), alto_cm: numero(b.alto_cm) })
     : null
   const set = <K extends keyof BorradorProducto>(k: K, v: BorradorProducto[K]) => setB((x) => ({ ...x, [k]: v }))
-  const err = (k: keyof BorradorProducto) => (intentado ? errores[k] : undefined)
-  const ayuda = (k: keyof BorradorProducto, normal?: ReactNode) => {
-    const m = err(k)
-    return m ? <span className="inv-campo-error" id={`inv-prod-err-${k}`}>{m}</span> : normal
-  }
+  const err = (k: keyof BorradorProducto) => (intentado ? errores[k] ?? null : null)
   const aria = (k: keyof BorradorProducto) =>
     err(k) ? { 'aria-invalid': true as const, 'aria-describedby': `inv-prod-err-${k}` } : {}
 
@@ -1315,32 +1568,36 @@ function ModalProducto({
     }
     setGuardando(true)
     try {
-      const sku = b.sku.trim()
-      const inv = await apiInventario.guardarProducto({
-        id: producto?.id ?? null,
-        sku,
-        descripcion: b.descripcion.trim(),
-        presentacion: b.presentacion.trim() || null,
-        largo_cm: numero(b.largo_cm),
-        ancho_cm: numero(b.ancho_cm),
-        alto_cm: numero(b.alto_cm),
-        peso_kg: numero(b.peso_kg),
-        apilable: b.apilable,
-        max_apilado: b.apilable ? Number(b.max_apilado) : 1,
-        color: b.color,
-      })
-      onGuardado(inv, producto ? `Producto ${sku} actualizado.` : `Producto ${sku} creado. Ya puedes registrar entradas.`)
+      const sku = b.sku.trim().toUpperCase() // igual que el backend (upper(trim(p_sku)))
+      await mutar(() =>
+        apiInventario.guardarProducto({
+          id: producto?.id ?? null,
+          sku,
+          descripcion: b.descripcion.trim(),
+          presentacion: b.presentacion.trim() || null,
+          largo_cm: numero(b.largo_cm),
+          ancho_cm: numero(b.ancho_cm),
+          alto_cm: numero(b.alto_cm),
+          peso_kg: numero(b.peso_kg),
+          apilable: b.apilable,
+          max_apilado: b.apilable ? Number(b.max_apilado) : 1,
+          color: b.color,
+        }),
+      )
+      onGuardado(producto ? `Producto ${sku} actualizado.` : `Producto ${sku} creado. Ya puedes registrar entradas.`)
     } catch (er) {
       setError(mensajeDe(er))
       setGuardando(false)
     }
   }
 
+  const maxCm = `Máx. ${fmtLim(LIMITES_PRODUCTO.medidaMaxCm)} cm`
   return (
     <Modal
       abierto
       titulo={producto ? `Editar ${producto.sku}` : 'Nuevo producto'}
-      onCerrar={onCerrar}
+      // Mientras se guarda no se cierra (Escape, clic en el fondo o X): así el error o el aviso no se pierden.
+      onCerrar={guardando ? NOOP : onCerrar}
       pie={
         <>
           <Boton variante="secundario" onClick={onCerrar} disabled={guardando}>Cancelar</Boton>
@@ -1350,43 +1607,64 @@ function ModalProducto({
         </>
       }
     >
-      <form id="inv-form-producto" className="rc-pila" onSubmit={guardar} noValidate>
+      <form id="inv-form-producto" className="rc-pila" onSubmit={guardar} noValidate aria-busy={guardando || undefined}>
         {error && <ErrorCaja mensaje={error} />}
         <div className="rc-form-grid">
-          <Campo etiqueta="SKU" ayuda={ayuda('sku')}>
-            <input id="inv-prod-sku" autoFocus value={b.sku} maxLength={40} onChange={(e) => set('sku', e.target.value)} {...aria('sku')} />
-          </Campo>
-          <Campo etiqueta="Presentación (opcional)" ayuda={ayuda('presentacion')}>
+          <CampoValidado etiqueta="SKU" idError="inv-prod-err-sku" error={err('sku')} ayuda="Se guarda en mayúsculas.">
+            <input
+              id="inv-prod-sku"
+              className="inv-mayus"
+              autoFocus
+              autoCapitalize="characters"
+              spellCheck={false}
+              value={b.sku}
+              maxLength={40}
+              onChange={(e) => set('sku', e.target.value)}
+              {...aria('sku')}
+            />
+          </CampoValidado>
+          <Campo etiqueta="Presentación (opcional)">
             <input id="inv-prod-presentacion" value={b.presentacion} placeholder="Caja 12 × 1 L" onChange={(e) => set('presentacion', e.target.value)} />
           </Campo>
         </div>
-        <Campo etiqueta="Descripción" ayuda={ayuda('descripcion')}>
+        <CampoValidado etiqueta="Descripción" idError="inv-prod-err-descripcion" error={err('descripcion')}>
           <input id="inv-prod-descripcion" value={b.descripcion} onChange={(e) => set('descripcion', e.target.value)} {...aria('descripcion')} />
-        </Campo>
+        </CampoValidado>
         <fieldset className="inv-medidas">
           <legend><Ruler size={15} aria-hidden /> Medidas por caja (cm)</legend>
           <div className="inv-medidas-grid">
-            <Campo etiqueta="Largo" ayuda={ayuda('largo_cm')}>
-              <input id="inv-prod-largo_cm" type="number" inputMode="decimal" min={0} step="0.1" value={b.largo_cm} onChange={(e) => set('largo_cm', e.target.value)} {...aria('largo_cm')} />
-            </Campo>
-            <Campo etiqueta="Ancho" ayuda={ayuda('ancho_cm')}>
-              <input id="inv-prod-ancho_cm" type="number" inputMode="decimal" min={0} step="0.1" value={b.ancho_cm} onChange={(e) => set('ancho_cm', e.target.value)} {...aria('ancho_cm')} />
-            </Campo>
-            <Campo etiqueta="Alto" ayuda={ayuda('alto_cm')}>
-              <input id="inv-prod-alto_cm" type="number" inputMode="decimal" min={0} step="0.1" value={b.alto_cm} onChange={(e) => set('alto_cm', e.target.value)} {...aria('alto_cm')} />
-            </Campo>
+            <CampoValidado etiqueta="Largo" idError="inv-prod-err-largo_cm" error={err('largo_cm')} ayuda={maxCm}>
+              <input id="inv-prod-largo_cm" type="number" inputMode="decimal" min={0} max={LIMITES_PRODUCTO.medidaMaxCm} step="0.1" value={b.largo_cm} onChange={(e) => set('largo_cm', e.target.value)} {...aria('largo_cm')} />
+            </CampoValidado>
+            <CampoValidado etiqueta="Ancho" idError="inv-prod-err-ancho_cm" error={err('ancho_cm')} ayuda={maxCm}>
+              <input id="inv-prod-ancho_cm" type="number" inputMode="decimal" min={0} max={LIMITES_PRODUCTO.medidaMaxCm} step="0.1" value={b.ancho_cm} onChange={(e) => set('ancho_cm', e.target.value)} {...aria('ancho_cm')} />
+            </CampoValidado>
+            <CampoValidado etiqueta="Alto" idError="inv-prod-err-alto_cm" error={err('alto_cm')} ayuda={maxCm}>
+              <input id="inv-prod-alto_cm" type="number" inputMode="decimal" min={0} max={LIMITES_PRODUCTO.medidaMaxCm} step="0.1" value={b.alto_cm} onChange={(e) => set('alto_cm', e.target.value)} {...aria('alto_cm')} />
+            </CampoValidado>
           </div>
           <p className="inv-medidas-vol">
             Volumen por caja: <strong>{vol == null ? '—' : `${fmtM3(vol)} (${fmtNum(Math.round(vol * 1000))} L)`}</strong>
           </p>
+          <AvisoCabe modelos={modelos} l={numero(b.largo_cm)} a={numero(b.ancho_cm)} h={numero(b.alto_cm)} peso={numero(b.peso_kg)} />
         </fieldset>
         <div className="rc-form-grid">
-          <Campo etiqueta={<><Scale size={14} aria-hidden /> Peso por caja (kg)</>} ayuda={ayuda('peso_kg')}>
-            <input id="inv-prod-peso_kg" type="number" inputMode="decimal" min={0} step="0.01" value={b.peso_kg} onChange={(e) => set('peso_kg', e.target.value)} {...aria('peso_kg')} />
-          </Campo>
-          <Campo etiqueta="Máximo de apilado (cajas por columna)" ayuda={ayuda('max_apilado', b.apilable ? undefined : 'No apilable: 1 caja por columna.')}>
-            <input id="inv-prod-max_apilado" type="number" inputMode="numeric" min={1} max={50} step={1} disabled={!b.apilable} value={b.apilable ? b.max_apilado : '1'} onChange={(e) => set('max_apilado', e.target.value)} {...aria('max_apilado')} />
-          </Campo>
+          <CampoValidado
+            etiqueta={<><Scale size={14} aria-hidden /> Peso por caja (kg)</>}
+            idError="inv-prod-err-peso_kg"
+            error={err('peso_kg')}
+            ayuda={`Máximo ${fmtLim(LIMITES_PRODUCTO.pesoMaxKg)} kg por caja.`}
+          >
+            <input id="inv-prod-peso_kg" type="number" inputMode="decimal" min={0} max={LIMITES_PRODUCTO.pesoMaxKg} step="0.01" value={b.peso_kg} onChange={(e) => set('peso_kg', e.target.value)} {...aria('peso_kg')} />
+          </CampoValidado>
+          <CampoValidado
+            etiqueta="Máximo de apilado (cajas por columna)"
+            idError="inv-prod-err-max_apilado"
+            error={err('max_apilado')}
+            ayuda={b.apilable ? `De 1 a ${LIMITES_PRODUCTO.apiladoMax} cajas.` : 'No apilable: 1 caja por columna.'}
+          >
+            <input id="inv-prod-max_apilado" type="number" inputMode="numeric" min={1} max={LIMITES_PRODUCTO.apiladoMax} step={1} disabled={!b.apilable} value={b.apilable ? b.max_apilado : '1'} onChange={(e) => set('max_apilado', e.target.value)} {...aria('max_apilado')} />
+          </CampoValidado>
         </div>
         <label className="inv-check">
           <input type="checkbox" checked={b.apilable} onChange={(e) => set('apilable', e.target.checked)} />
@@ -1415,21 +1693,37 @@ function ModalProducto({
 // 5) Recepciones
 // ---------------------------------------------------------------------------------------------
 
-function PanelRecepciones({ d, onHecho, onVerRegistro }: { d: DatosInventario; onHecho: (inv: DatosInventario) => void; onVerRegistro: () => void }) {
+function PanelRecepciones({ d, mutar, onVerRegistro }: { d: DatosInventario; mutar: Mutar; onVerRegistro: () => void }) {
   const [procesando, setProcesando] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [exito, setExito] = useState<string | null>(null)
+  const [faltante, setFaltante] = useState<string | null>(null)
   const lista = [...d.recepciones_pendientes].sort((a, b) => (a.hora_entrega ?? '').localeCompare(b.hora_entrega ?? ''))
 
-  async function recibir(id: string, folio: string, destino: string, cajas: number) {
-    setProcesando(id)
+  async function recibir(r: RecepcionPendiente) {
+    setProcesando(r.traspaso_id)
     setError(null)
     setExito(null)
+    setFaltante(null)
     try {
-      onHecho(await apiInventario.recibirTraspaso(id))
-      setExito(`Recibido ${folio} en ${destino}: ${fmtCajas(Number(cajas))} sumadas a la existencia y asentadas en el registro.`)
+      const inv = await mutar(() => apiInventario.recibirTraspaso(r.traspaso_id))
+      // Lo que de verdad entró sale del registro devuelto: recibir_traspaso se salta las líneas cuyo SKU no está en el
+      // catálogo, así que r.cajas (lo cargado) puede ser más de lo sumado.
+      const sumadas = inv.movimientos
+        .filter((m) => m.tipo === 'recepcion' && m.folio === r.folio && m.sucursal_id === r.destino_id)
+        .reduce((a, m) => a + Number(m.cantidad), 0)
+      const esperadas = Number(r.cajas) || 0
+      setExito(`Recibido ${r.folio} en ${r.destino}: ${fmtCajas(sumadas)} sumadas a la existencia y asentadas en el registro.`)
+      if (sumadas < esperadas) {
+        const sin = esperadas - sumadas
+        setFaltante(
+          `Se sumaron ${fmtNum(sumadas)} de ${fmtCajas(esperadas)} del folio ${r.folio}; ${fmtCajas(sin)} no ` +
+            `${sin === 1 ? 'tiene' : 'tienen'} producto en el catálogo y no ${sin === 1 ? 'entró' : 'entraron'} al inventario. ` +
+            'Da de alta el SKU en «Productos» y registra una entrada por esas cajas.',
+        )
+      }
     } catch (e) {
-      setError(`${folio}: ${mensajeDe(e)}`)
+      setError(`${r.folio}: ${mensajeDe(e)}`)
     } finally {
       setProcesando(null)
     }
@@ -1450,6 +1744,17 @@ function PanelRecepciones({ d, onHecho, onVerRegistro }: { d: DatosInventario; o
           <button type="button" className="inv-enlace" onClick={onVerRegistro}>Ver en el registro</button>
         </Exito>
       )}
+      {faltante && (
+        <div className="rc-aviso inv-advertencia" role="status">
+          <AlertTriangle size={18} aria-hidden style={{ flex: 'none', marginTop: 1 }} />
+          <div>
+            <strong>Recepción incompleta.</strong> {faltante}
+          </div>
+          <button type="button" className="inv-icono-btn" aria-label="Cerrar advertencia" onClick={() => setFaltante(null)}>
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      )}
       {error && <ErrorCaja mensaje={error} />}
       {lista.length === 0 ? (
         <Vacio icono={<PackageCheck size={28} aria-hidden />} titulo="Sin recepciones pendientes" texto="Todos los traspasos entregados ya se recibieron en su destino." />
@@ -1469,7 +1774,7 @@ function PanelRecepciones({ d, onHecho, onVerRegistro }: { d: DatosInventario; o
                 icono={<PackageCheck size={17} aria-hidden />}
                 cargando={procesando === r.traspaso_id}
                 disabled={procesando != null && procesando !== r.traspaso_id}
-                onClick={() => void recibir(r.traspaso_id, r.folio, r.destino, r.cajas)}
+                onClick={() => void recibir(r)}
               >
                 Recibir en {r.destino}
               </Boton>

@@ -278,6 +278,17 @@ function PantallaTraspasos() {
           </Tarjeta>
 
           <Tarjeta
+            className="trp-area-lista"
+            icono={<ClipboardList size={18} aria-hidden />}
+            titulo="Folios"
+            subtitulo="Elige un folio."
+          >
+            <ListaFolios traspasos={traspasos} seleccionId={seleccionado?.id ?? null} onSeleccionar={seleccionar} />
+          </Tarjeta>
+        </div>
+
+        <div className="trp-col">
+          <Tarjeta
             className="trp-area-mapa"
             icono={<MapPin size={18} aria-hidden />}
             titulo="Mapa de sucursales"
@@ -295,9 +306,6 @@ function PantallaTraspasos() {
               escuelas={capa?.escuelas}
             />
           </Tarjeta>
-        </div>
-
-        <div className="trp-col">
           <Tarjeta
             className="trp-area-detalle"
             icono={<FileText size={18} aria-hidden />}
@@ -321,14 +329,6 @@ function PantallaTraspasos() {
             )}
           </Tarjeta>
 
-          <Tarjeta
-            className="trp-area-lista"
-            icono={<ClipboardList size={18} aria-hidden />}
-            titulo="Folios"
-            subtitulo="Elige un folio."
-          >
-            <ListaFolios traspasos={traspasos} seleccionId={seleccionado?.id ?? null} onSeleccionar={seleccionar} />
-          </Tarjeta>
         </div>
       </div>
 

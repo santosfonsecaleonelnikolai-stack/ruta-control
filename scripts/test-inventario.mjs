@@ -668,76 +668,135 @@ await seccion('T-08 en tránsito: no se puede cargar ni descargar', async () => 
 });
 
 // =====================================================================
-await seccion('quitar_carga: regresa la existencia con movimiento "descarga"', async () => {
-  const p0 = await plan(u, 'V-01');
-  const l = p0.lineas.find((x) => x.producto_id === chico.id);
+await seccion('quitar_carga en V-03 (sin traspaso): regresa la existencia con movimiento "descarga"', async () => {
+  const pAntes = await plan(u, 'V-03');
+  ok(pAntes.unidad.id === V03.id && pAntes.traspaso === null, `V-03 sin traspaso activo (${pAntes.traspaso?.folio ?? 'ninguno'})`);
+  const e0 = existenciaDe(await inventario(u), CEDIS.id, chico.id);
+  const pC = await agregar(u, V03.id, chico.id, 2);
+  const l = pC.lineas.find((x) => x.producto_id === chico.id);
+  ok(l && l.traspaso_id === null && l.folio === null && num(l.cantidad) === 2, 'la carga de V-03 queda sin traspaso (2 cajas)', JSON.stringify(l));
   const i0 = await inventario(u);
+  ok(existenciaDe(i0, CEDIS.id, chico.id) === e0 - 2, `existencia en CEDIS ${e0} → ${existenciaDe(i0, CEDIS.id, chico.id)}`);
   const p1 = await quitar(u, l.id, 1);
   const i1 = await inventario(u);
-  ok(cajasDe(p1, chico.id) === 1 && num(p1.totales.cajas) === num(p0.totales.cajas) - 1, 'quitar 1 caja: queda 1 en la línea');
-  ok(existenciaDe(i1, CEDIS.id, chico.id) === 9, `existencia en CEDIS 8 → ${existenciaDe(i1, CEDIS.id, chico.id)}`);
+  ok(cajasDe(p1, chico.id) === 1 && num(p1.totales.cajas) === num(pC.totales.cajas) - 1, 'quitar 1 caja: queda 1 en la línea');
+  ok(cerca(num(p1.lineas.find((x) => x.id === l.id)?.peso_kg), 1), 'el peso de la línea baja a 1 caja × 1 kg');
+  ok(existenciaDe(i1, CEDIS.id, chico.id) === e0 - 1, `existencia en CEDIS ${e0 - 2} → ${existenciaDe(i1, CEDIS.id, chico.id)}`);
   const m1 = movsNuevos(i0, i1);
   ok(
-    m1.length === 1 && m1[0].tipo === 'descarga' && num(m1[0].cantidad) === 1 && num(m1[0].existencia_resultante) === 9 &&
-      m1[0].sucursal_id === CEDIS.id && m1[0].unidad === 'V-01',
-    'movimiento "descarga" +1 con existencia_resultante 9',
+    m1.length === 1 && m1[0].tipo === 'descarga' && num(m1[0].cantidad) === 1 && num(m1[0].existencia_resultante) === e0 - 1 &&
+      m1[0].sucursal_id === CEDIS.id && m1[0].unidad === 'V-03' && m1[0].folio === null,
+    `movimiento "descarga" +1 con existencia_resultante ${e0 - 1}, unidad V-03 y sin folio`,
     m1.map(descMov).join(' | '),
   );
-  await rechazoLimpio(u, 'V-01', () => quitar(u, l.id, 5), null, 'quitar más cajas de las que tiene la línea se rechaza');
-  await rechazoLimpio(u, 'V-01', () => quitar(u, l.id, 0), null, 'quitar 0 cajas se rechaza');
+  await rechazoLimpio(u, 'V-03', () => quitar(u, l.id, 5), /solo tiene|no puedes bajar/i, 'quitar más cajas de las que tiene la línea se rechaza');
+  await rechazoLimpio(u, 'V-03', () => quitar(u, l.id, 0), RE_CANTIDAD, 'quitar 0 cajas se rechaza');
+  await rechazoLimpio(u, 'V-03', () => quitar(u, l.id, -1), RE_CANTIDAD, 'quitar una cantidad negativa se rechaza');
+  await rechazoLimpio(u, 'V-03', () => quitar(u, l.id, 0.5), RE_CANTIDAD, 'quitar 0.5 cajas (fracción) se rechaza');
   const p2 = await quitar(u, l.id, null);
   const i2 = await inventario(u);
-  ok(cajasDe(p2, chico.id) === 0 && !p2.lineas.some((x) => x.id === l.id), 'quitar sin cantidad baja toda la línea');
-  ok(existenciaDe(i2, CEDIS.id, chico.id) === 10, `existencia en CEDIS vuelve a ${existenciaDe(i2, CEDIS.id, chico.id)}`);
+  ok(cajasDe(p2, chico.id) === 0 && !p2.lineas.some((x) => x.id === l.id), 'quitar sin cantidad (null) baja toda la línea');
+  ok(existenciaDe(i2, CEDIS.id, chico.id) === e0, `existencia en CEDIS vuelve a ${existenciaDe(i2, CEDIS.id, chico.id)} (= ${e0})`);
   const m2 = movsNuevos(i1, i2);
-  ok(m2.length === 1 && m2[0].tipo === 'descarga' && num(m2[0].cantidad) === 1 && num(m2[0].existencia_resultante) === 10, 'segundo "descarga" +1 → 10', m2.map(descMov).join(' | '));
-  ok(mismo(p2.totales, p0.totales) || (num(p2.totales.cajas) === num(p0.totales.cajas) - 2), 'totales de V-01 vuelven a los de antes de la carga de prueba');
-  await debeFallar(quitar(u, l.id, 1), /no encontrad|no existe/i, 'quitar una línea que ya no existe se rechaza');
+  ok(m2.length === 1 && m2[0].tipo === 'descarga' && num(m2[0].cantidad) === 1 && num(m2[0].existencia_resultante) === e0, `segundo "descarga" +1 → ${e0}`, m2.map(descMov).join(' | '));
+  ok(mismo(p2.totales, pAntes.totales) && mismo(p2.lineas, pAntes.lineas), 'totales y líneas de V-03 vuelven EXACTAMENTE a los de antes de agregar_carga', JSON.stringify({ antes: pAntes.totales, despues: p2.totales }));
+  await rechazoLimpio(u, 'V-03', () => quitar(u, l.id, 1), /no encontrad|no existe/i, 'quitar una línea que ya no existe se rechaza');
+  await rechazoLimpio(u, 'V-03', () => quitar(u, randomUUID(), null), /no encontrad|no existe/i, 'quitar una línea con id inexistente se rechaza');
 });
 
 // =====================================================================
-await seccion('asignar_modelo: más chico con sobrecarga se rechaza; más grande actualiza capacidad y tipo', async () => {
+await seccion('quitar_carga no deja un traspaso programado sin cajas', async () => {
+  const p = await plan(u, 'V-01');
+  const l = p.lineas.find((x) => x.producto_id === chico.id);
+  const mismas = p.lineas.filter((x) => l?.traspaso_id && x.traspaso_id === l.traspaso_id);
+  if (!l?.traspaso_id || mismas.length !== 1) {
+    console.log(`  · (no aplica: la línea de prueba de V-01 ${l?.traspaso_id ? `comparte ${l.folio} con otras líneas` : 'no tiene traspaso'})`);
+    return;
+  }
+  await rechazoLimpio(u, 'V-01', () => quitar(u, l.id, null), RE_SIN_CAJAS, `quitar (cantidad null) la ÚNICA línea de ${l.folio} se rechaza`);
+  await rechazoLimpio(u, 'V-01', () => quitar(u, l.id, num(l.cantidad)), RE_SIN_CAJAS, `quitar las ${l.cantidad} cajas de la ÚNICA línea de ${l.folio} se rechaza`);
+  const pP = await quitar(u, l.id, num(l.cantidad) - 1);
+  ok(cajasDe(pP, chico.id) === 1, `quitar parte de la única línea de ${l.folio} sí se acepta (queda 1 caja)`);
+  const pR = await agregar(u, V01.id, chico.id, num(l.cantidad) - 1);
+  ok(cajasDe(pR, chico.id) === num(l.cantidad) && mismo(pR.totales, p.totales), `(restauración) V-01 vuelve a ${l.cantidad} cajas de PRB-CHICO`);
+});
+
+// =====================================================================
+await seccion('asignar_modelo: el más grande actualiza capacidad, tipo y volumen; el más chico se rechaza por peso, volumen o medidas', async () => {
+  const asignar = (m) => rpc(u, 'asignar_modelo', { p_unidad: V01.id, p_modelo: m });
+  const lineasDe = (p) => p.lineas.map((x) => [x.id, num(x.cantidad)]).sort();
   const p0 = await plan(u, 'V-01');
   const original = p0.modelo;
-  const cap = num(p0.totales.capacidad_kg);
-  const menores = modelos.filter((m) => num(m.capacidad_kg) < cap).sort((a, b) => num(a.capacidad_kg) - num(b.capacidad_kg));
-  const grande = [...modelos].sort((a, b) => num(b.capacidad_kg) - num(a.capacidad_kg))[0];
-  if (!ok(menores.length > 0, `hay un modelo más chico que el de V-01 (${original?.id}, ${cap} kg)`)) return;
-  const mChico = menores[0];
-  let carga = num(p0.totales.peso_kg);
-  if (carga <= num(mChico.capacidad_kg)) {
-    const k = Math.floor((num(mChico.capacidad_kg) - carga) / 100) + 1;
-    if (!ok(carga + k * 100 <= cap, `se puede sobrecargar V-01 respecto a ${mChico.id} (${mChico.capacidad_kg} kg) sin exceder ${cap} kg`)) return;
-    const ex = existenciaDe(await inventario(u), CEDIS.id, pesado.id);
-    if (ex < k) await mover(u, CEDIS.id, pesado.id, 'entrada', k - ex);
-    const pk = await agregar(u, V01.id, pesado.id, k);
-    carga = num(pk.totales.peso_kg);
-  }
-  ok(carga > num(mChico.capacidad_kg), `V-01 lleva ${carga} kg, más que ${mChico.id} (${mChico.capacidad_kg} kg)`);
-  const pPre = await plan(u, 'V-01');
-  await rechazoLimpio(u, 'V-01', () => rpc(u, 'asignar_modelo', { p_unidad: V01.id, p_modelo: mChico.id }), RE_PESO,
-    `asignar ${mChico.id} a V-01 sobrecargada se rechaza`);
-  const pG = await rpc(u, 'asignar_modelo', { p_unidad: V01.id, p_modelo: grande.id });
+  const cap0 = num(p0.unidad.capacidad_kg);
+  const porCap = [...modelos].sort((a, b) => num(a.capacidad_kg) - num(b.capacidad_kg));
+  const mChico = porCap[0];
+  const grande = porCap[porCap.length - 1];
+  ok(mChico.id !== grande.id && num(grande.volumen_m3) > num(mChico.volumen_m3), `escenario: de ${original?.id} a ${grande.id} (${grande.capacidad_kg} kg, ${grande.volumen_m3} m³) y prueba contra ${mChico.id} (${mChico.capacidad_kg} kg, ${mChico.volumen_m3} m³)`);
+
+  // 1) Al modelo más grande: capacidad, tipo y volumen máximo nuevos; la carga a bordo no cambia.
+  const pG = await asignar(grande.id);
   forma(pG, 'PlanCarga', 'asignar_modelo devuelve PlanCarga');
   ok(
     pG.unidad.modelo_id === grande.id && pG.modelo?.id === grande.id && num(pG.unidad.capacidad_kg) === num(grande.capacidad_kg) &&
       num(pG.totales.capacidad_kg) === num(grande.capacidad_kg) && pG.unidad.tipo === grande.tipo &&
-      cerca(num(pG.totales.volumen_max_m3), num(grande.volumen_m3), 0.01),
+      cerca(num(pG.totales.volumen_max_m3), num(grande.volumen_m3), 0.001),
     `asignar ${grande.id} (${grande.tipo}, ${grande.capacidad_kg} kg) actualiza modelo, capacidad, tipo y volumen máximo`,
     JSON.stringify({ unidad: pG.unidad, totales: pG.totales }),
   );
   ok(
-    mismo(pG.lineas.map((x) => [x.id, num(x.cantidad)]).sort(), pPre.lineas.map((x) => [x.id, num(x.cantidad)]).sort()) &&
-      cerca(num(pG.totales.peso_kg), num(pPre.totales.peso_kg)) && num(pG.totales.cajas) === num(pPre.totales.cajas),
+    mismo(lineasDe(pG), lineasDe(p0)) && cerca(num(pG.totales.peso_kg), num(p0.totales.peso_kg)) && num(pG.totales.cajas) === num(p0.totales.cajas),
     'la carga a bordo no cambia al cambiar de modelo',
   );
+  ok(cerca(num(pG.totales.pct_peso), (100 * num(pG.totales.peso_kg)) / num(grande.capacidad_kg), 0.06), `pct_peso se recalcula contra ${grande.capacidad_kg} kg (${pG.totales.pct_peso})`);
   const u2 = (await rpc(u, 'tablero_traspasos')).unidades.find((x) => x.id === V01.id);
   ok(num(u2.capacidad_kg) === num(grande.capacidad_kg) && u2.tipo === grande.tipo, `tabla unidades: V-01 queda ${u2.tipo} de ${u2.capacidad_kg} kg`);
   const pv = (await rpc(u, 'patio_flota')).find((x) => x.codigo === 'V-01');
-  ok(pv.modelo_id === grande.id && num(pv.capacidad_kg) === num(grande.capacidad_kg), 'patio_flota refleja el modelo nuevo');
-  await debeFallar(rpc(u, 'asignar_modelo', { p_unidad: V01.id, p_modelo: 'no-existe' }), /modelo|no encontrad|no existe|no válid/i, 'modelo inexistente se rechaza');
-  const pR = await rpc(u, 'asignar_modelo', { p_unidad: V01.id, p_modelo: original.id });
-  ok(pR.unidad.modelo_id === original.id && num(pR.unidad.capacidad_kg) === cap && pR.unidad.tipo === p0.unidad.tipo, `regresar a ${original.id} (la carga cabe) restaura capacidad ${cap} kg y tipo ${p0.unidad.tipo}`);
+  ok(pv.modelo_id === grande.id && num(pv.capacidad_kg) === num(grande.capacidad_kg) && pv.tipo === grande.tipo, 'patio_flota refleja el modelo nuevo');
+
+  // 2) Sobrecarga por PESO respecto al modelo chico (el volumen sí cabe en el chico).
+  const k = Math.max(1, Math.floor((num(mChico.capacidad_kg) - num(pG.totales.peso_kg)) / 100) + 1);
+  if (ok(
+    num(pG.totales.peso_kg) + k * 100 <= num(grande.capacidad_kg) && num(pG.totales.volumen_m3) + k * VOL_PESADO <= num(mChico.volumen_m3),
+    `(preparación) ${k} cajas de 100 kg: más kg que ${mChico.id} pero su volumen cabe en él`,
+  )) {
+    await asegurarExistencia(u, CEDIS.id, pesado.id, k);
+    const pk = await agregar(u, V01.id, pesado.id, k);
+    ok(num(pk.totales.peso_kg) > num(mChico.capacidad_kg) && num(pk.totales.pct_peso) < 100, `V-01 (${grande.id}) lleva ${pk.totales.peso_kg} kg (> ${mChico.capacidad_kg} kg de ${mChico.id})`);
+    await rechazoLimpio(u, 'V-01', () => asignar(mChico.id), RE_PESO, `asignar ${mChico.id} con ${pk.totales.peso_kg} kg a bordo se rechaza por peso`, RE_VOLUMEN);
+    await quitar(u, pk.lineas.find((x) => x.producto_id === pesado.id).id, null);
+  }
+
+  // 3) Sobrecarga por VOLUMEN respecto al modelo chico (cajas ligeras: el peso sí cabe en el chico).
+  const pB = await plan(u, 'V-01');
+  const nV = Math.floor((num(mChico.volumen_m3) - num(pB.totales.volumen_m3)) / VOL_VOLUMINOSO) + 1;
+  if (ok(
+    num(pB.totales.peso_kg) + nV * 2 <= num(mChico.capacidad_kg) && num(pB.totales.volumen_m3) + nV * VOL_VOLUMINOSO <= num(grande.volumen_m3),
+    `(preparación) ${nV} cajas voluminosas (${(nV * VOL_VOLUMINOSO).toFixed(2)} m³, ${nV * 2} kg): más m³ que ${mChico.id} pero su peso cabe en él`,
+  )) {
+    await asegurarExistencia(u, CEDIS.id, voluminoso.id, nV);
+    const pVo = await agregar(u, V01.id, voluminoso.id, nV);
+    ok(num(pVo.totales.volumen_m3) > num(mChico.volumen_m3), `V-01 lleva ${pVo.totales.volumen_m3} m³ (> ${mChico.volumen_m3} m³ de ${mChico.id})`);
+    await rechazoLimpio(u, 'V-01', () => asignar(mChico.id), RE_VOLUMEN, `asignar ${mChico.id} con ${pVo.totales.volumen_m3} m³ a bordo se rechaza por volumen`, RE_PESO);
+    await quitar(u, pVo.lineas.find((x) => x.producto_id === voluminoso.id).id, null);
+  }
+
+  // 4) Una caja que no entra físicamente en la caja del modelo chico.
+  await asegurarExistencia(u, CEDIS.id, largo.id, 1);
+  const pL = await agregar(u, V01.id, largo.id, 1);
+  ok(pL.lineas.some((x) => x.producto_id === largo.id), `en ${grande.id} sí cabe la caja de 300 cm`);
+  await rechazoLimpio(u, 'V-01', () => asignar(mChico.id), RE_NO_CABE, `asignar ${mChico.id} con una caja de 300 cm a bordo se rechaza`);
+  await quitar(u, pL.lineas.find((x) => x.producto_id === largo.id).id, null);
+
+  // 5) Modelo inexistente y regreso al original.
+  await rechazoLimpio(u, 'V-01', () => asignar('no-existe'), /modelo|no encontrad|no existe|no válid/i, 'modelo inexistente se rechaza');
+  const pR = await asignar(original.id);
+  ok(
+    pR.unidad.modelo_id === original.id && num(pR.unidad.capacidad_kg) === cap0 && pR.unidad.tipo === p0.unidad.tipo &&
+      mismo(lineasDe(pR), lineasDe(p0)) && mismo(pR.totales, p0.totales),
+    `regresar a ${original.id} restaura capacidad ${cap0} kg, tipo ${p0.unidad.tipo} y la misma carga`,
+    JSON.stringify({ antes: p0.totales, despues: pR.totales }),
+  );
+  await rechazoLimpio(u, 'T-08', () => rpc(u, 'asignar_modelo', { p_unidad: T08.id, p_modelo: grande.id }), RE_TRANSITO, 'asignar_modelo a T-08 en tránsito se rechaza');
 });
 
 // =====================================================================
@@ -767,19 +826,39 @@ await seccion('registrar_movimiento y fijar_minimo: control exacto por sucursal'
   iB = await mover(u, CEDIS.id, chico.id, 'ajuste', 4);
   m = movsNuevos(iA, iB);
   ok(m.length === 1 && m[0].tipo === 'ajuste' && num(m[0].cantidad) === -8 && num(m[0].existencia_resultante) === 4, 'ajuste a 4 registra −8', descMov(m[0]));
-  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'ajuste', -1), null, 'ajuste a existencia negativa se rechaza');
-  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'entrada', 0), null, 'entrada de 0 cajas se rechaza');
-  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'entrada', -5), null, 'entrada negativa se rechaza');
-  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'carga', 1), null, 'registrar_movimiento no acepta tipo "carga" (solo entrada/salida/ajuste)');
-  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'recepcion', 1), null, 'registrar_movimiento no acepta tipo "recepcion"');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'ajuste', 4), /nada que ajustar|ya es/i, 'ajuste a la misma existencia (sin diferencia) se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'ajuste', -1), RE_CANTIDAD, 'ajuste a existencia negativa se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'ajuste', 2.5), RE_CANTIDAD, 'ajuste a 2.5 cajas (fracción) se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'entrada', 0), RE_CANTIDAD, 'entrada de 0 cajas se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'entrada', -5), RE_CANTIDAD, 'entrada negativa se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'entrada', 1.5), RE_CANTIDAD, 'entrada de 1.5 cajas (fracción) se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'salida', 1.5), RE_CANTIDAD, 'salida de 1.5 cajas (fracción) se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'carga', 1), /tipo/i, 'registrar_movimiento no acepta tipo "carga" (solo entrada/salida/ajuste)');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'recepcion', 1), /tipo/i, 'registrar_movimiento no acepta tipo "recepcion"');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, chico.id, 'xyz', 1), /tipo/i, 'registrar_movimiento no acepta un tipo inventado ("xyz")');
+  await rechazoLimpio(u, 'V-01', () => mover(u, randomUUID(), chico.id, 'entrada', 1), /no encontrad|no existe/i, 'registrar_movimiento con sucursal inexistente se rechaza');
+  await rechazoLimpio(u, 'V-01', () => mover(u, CEDIS.id, randomUUID(), 'entrada', 1), /no encontrad|no existe/i, 'registrar_movimiento con producto inexistente se rechaza');
+  const iN0 = await inventario(u);
+  const iN = await mover(u, CEDIS.id, chico.id, 'entrada', 1, null);
+  const iN2 = await mover(u, CEDIS.id, chico.id, 'salida', 1, '   ');
+  const mN = [...movsNuevos(iN0, iN), ...movsNuevos(iN, iN2)];
+  ok(
+    mN.length === 2 && mN.every((x) => x.nota === null) && existenciaDe(iN2, CEDIS.id, chico.id) === 4,
+    'nota null o en blanco se guarda como null (entrada +1 y salida −1, existencia 4)',
+    mN.map((x) => `${descMov(x)} nota=${JSON.stringify(x.nota)}`).join(' | '),
+  );
   iA = await mover(u, NAU.id, chico.id, 'entrada', 5);
   ok(existenciaDe(iA, NAU.id, chico.id) === 5 && existenciaDe(iA, CEDIS.id, chico.id) === 4, 'existencias separadas por sucursal (Naucalpan 5, CEDIS 4)');
   const iM = await rpc(u, 'fijar_minimo', { p_sucursal: NAU.id, p_producto: chico.id, p_minimo: 6 });
   ok(num(filaExistencia(iM, NAU.id, chico.id)?.minimo) === 6 && existenciaDe(iM, NAU.id, chico.id) === 5, 'fijar_minimo guarda el mínimo sin tocar la existencia');
   ok(movsNuevos(iA, iM).length === 0, 'fijar_minimo no genera movimientos');
-  await rechazoLimpio(u, 'V-01', () => rpc(u, 'fijar_minimo', { p_sucursal: NAU.id, p_producto: chico.id, p_minimo: -1 }), null, 'mínimo negativo se rechaza');
+  await rechazoLimpio(u, 'V-01', () => rpc(u, 'fijar_minimo', { p_sucursal: NAU.id, p_producto: chico.id, p_minimo: -1 }), RE_CANTIDAD, 'mínimo negativo se rechaza');
+  await rechazoLimpio(u, 'V-01', () => rpc(u, 'fijar_minimo', { p_sucursal: NAU.id, p_producto: chico.id, p_minimo: 1.5 }), RE_CANTIDAD, 'mínimo de 1.5 (fracción) se rechaza');
+  await rechazoLimpio(u, 'V-01', () => rpc(u, 'fijar_minimo', { p_sucursal: randomUUID(), p_producto: chico.id, p_minimo: 1 }), /no encontrad|no existe/i, 'fijar_minimo con sucursal inexistente se rechaza');
   const desc = cuadreRegistro(await inventario(u));
   ok(desc.length === 0, 'el registro cuadra con las existencias tras cargas, descargas, entradas, salidas y ajustes', desc.slice(0, 6).join('; '));
+  const descBD = await cuadreBD(db, esp);
+  ok(descBD.length === 0, 'la tabla completa del registro cuadra (suma acumulada = existencia_resultante en cada movimiento)', descBD.join('; '));
 });
 
 // =====================================================================
@@ -795,6 +874,53 @@ await seccion('guardar_producto: alta, edición y validaciones', async () => {
   await rechazoLimpio(u, 'V-01', () => rpc(u, 'guardar_producto', productoBase('PRB-X2', { p_largo_cm: 0 })), /medida|dimensi|largo|cm/i, 'largo 0 se rechaza');
   await rechazoLimpio(u, 'V-01', () => rpc(u, 'guardar_producto', productoBase('PRB-X3', { p_peso_kg: -1 })), /peso/i, 'peso negativo se rechaza');
   await rechazoLimpio(u, 'V-01', () => rpc(u, 'guardar_producto', productoBase('PRB-X4', { p_max_apilado: 0 })), /apil/i, 'máximo apilado 0 se rechaza');
+  await rechazoLimpio(u, 'V-01', () => rpc(u, 'guardar_producto', productoBase('PRB-X5', { p_id: randomUUID() })), /no encontrad|no existe/i, 'editar un producto con id inexistente se rechaza');
+
+  // Editar el peso de un producto que va A BORDO (sin despachar): la línea y los totales se recalculan.
+  const pA = await plan(u, 'V-01');
+  const lA = pA.lineas.find((x) => x.producto_id === chico.id);
+  if (!ok(!!lA, 'PRB-CHICO va a bordo de V-01 (sin despachar)')) return;
+  const editar = (peso) => rpc(u, 'guardar_producto', productoBase('PRB-CHICO', { p_id: chico.id, p_descripcion: 'Caja chica editada (demo)', p_color: '#112233', p_peso_kg: peso }));
+  await editar(3);
+  const pB = await plan(u, 'V-01');
+  const lB = pB.lineas.find((x) => x.id === lA.id);
+  const sumaLineas = pB.lineas.reduce((s, x) => s + num(x.peso_kg), 0);
+  ok(
+    num(lB?.peso_caja_kg) === 3 && cerca(num(lB?.peso_kg), num(lB?.cantidad) * 3, 0.001) &&
+      cerca(num(pB.totales.peso_kg), num(pA.totales.peso_kg) + 2 * num(lA.cantidad), 0.01) && cerca(num(pB.totales.peso_kg), sumaLineas, 0.01),
+    `peso por caja 1 → 3 kg: la línea pasa a ${lB?.peso_kg} kg (= ${lB?.cantidad} × 3) y los totales a ${pB.totales.peso_kg} kg (= Σ líneas)`,
+    JSON.stringify({ linea: lB, totales: pB.totales }),
+  );
+  const pvB = (await rpc(u, 'patio_flota')).find((x) => x.codigo === 'V-01');
+  ok(cerca(num(pvB.carga_kg), num(pB.totales.peso_kg), 0.01), `patio_flota refleja el peso recalculado (${pvB.carga_kg} kg)`);
+  // Peso que dejaría la unidad sobre su capacidad: se rechaza, o (si se acepta) el plan DEBE mostrar la sobrecarga.
+  const pesoExcesivo = Math.min(2000, Math.ceil(num(pA.totales.capacidad_kg) / num(lA.cantidad)) + 1);
+  const mX = await falla(editar(pesoExcesivo));
+  const pX = await plan(u, 'V-01');
+  if (mX !== null) ok(RE_PESO.test(mX) && mismo(pX.totales, pB.totales), `peso por caja ${pesoExcesivo} kg (sobrecarga) se rechaza sin cambios: ${mX}`);
+  else {
+    ok(num(pX.totales.peso_kg) > num(pX.totales.capacidad_kg) && num(pX.totales.pct_peso) > 100,
+      `peso por caja ${pesoExcesivo} kg se acepta y el plan muestra la sobrecarga (${pX.totales.peso_kg} de ${pX.totales.capacidad_kg} kg, ${pX.totales.pct_peso} %)`,
+      JSON.stringify(pX.totales));
+    console.log('  · (aviso) guardar_producto permite sobrecargar una unidad al subir el peso de un producto a bordo');
+  }
+  await editar(1);
+  const pC = await plan(u, 'V-01');
+  ok(mismo(pC.totales, pA.totales) && cerca(num(pC.lineas.find((x) => x.id === lA.id)?.peso_kg), num(lA.peso_kg), 0.001), '(restauración) peso 1 kg: línea y totales como antes');
+  // Lo que va EN TRÁNSITO no cambia de peso al editar el producto.
+  const alm = productoSku(await inventario(u), 'ALM-001');
+  const pT0 = await plan(u, 'T-08');
+  await rpc(u, 'guardar_producto', productoBase('ALM-001', {
+    p_id: alm.id, p_descripcion: alm.descripcion, p_presentacion: alm.presentacion, p_largo_cm: alm.largo_cm, p_ancho_cm: alm.ancho_cm,
+    p_alto_cm: alm.alto_cm, p_peso_kg: num(alm.peso_kg) + 5, p_apilable: alm.apilable, p_max_apilado: alm.max_apilado, p_color: alm.color,
+  }));
+  const pT1 = await plan(u, 'T-08');
+  ok(mismo(pT1.lineas.map((x) => [x.id, x.peso_kg]), pT0.lineas.map((x) => [x.id, x.peso_kg])) && cerca(num(pT1.totales.peso_kg), 1480),
+    'editar el peso de ALM-001 no cambia el peso de la carga de T-08 que va en tránsito (1480 kg)', JSON.stringify(pT1.totales));
+  await rpc(u, 'guardar_producto', productoBase('ALM-001', {
+    p_id: alm.id, p_descripcion: alm.descripcion, p_presentacion: alm.presentacion, p_largo_cm: alm.largo_cm, p_ancho_cm: alm.ancho_cm,
+    p_alto_cm: alm.alto_cm, p_peso_kg: num(alm.peso_kg), p_apilable: alm.apilable, p_max_apilado: alm.max_apilado, p_color: alm.color,
+  }));
 });
 
 // =====================================================================
@@ -802,19 +928,32 @@ await seccion('Registro inmutable y escrituras directas bloqueadas', async () =>
   if (!ok(!!tablaMov, `tabla del registro de movimientos identificada (${tablaMov})`, `tablas nuevas: ${tablasNuevasR.join(', ')}`)) return;
   const colsMov = await columnas(tablaMov);
   const hMov = await huella(tablaMov);
-  const colCant = colsMov.includes('cantidad') ? 'cantidad' : colsMov.find((c) => c !== 'id');
+  // Columna "normal" (ni identity ni generada): así el error solo puede venir del permiso, no de la columna.
+  const editables = async (t) =>
+    (await db.query(
+      `select column_name from information_schema.columns
+        where table_schema = 'public' and table_name = $1 and is_identity = 'NO' and is_generated = 'NEVER' and column_name <> 'id'
+        order by ordinal_position`, [t])).rows.map((r) => r.column_name);
+  const editMov = await editables(tablaMov);
+  const colCant = editMov.includes('cantidad') ? 'cantidad' : editMov[0];
   const filtroEsp = colsMov.includes('espacio_id') ? ' where espacio_id = $1' : '';
   const prm = filtroEsp ? [esp] : [];
-  await debeFallar(conRol(u, `update public."${tablaMov}" set "${colCant}" = "${colCant}"${filtroEsp}`, prm), null, `UPDATE directo al registro (${tablaMov}) como authenticated falla`);
-  await debeFallar(conRol(u, `delete from public."${tablaMov}"${filtroEsp}`, prm), null, 'DELETE directo al registro como authenticated falla');
-  await debeFallar(conRol(u, `insert into public."${tablaMov}" default values`), null, 'INSERT directo al registro como authenticated falla');
+  const RE_DENEGADO = /permission denied|denegad|no se puede|solo lectura|inmutable/i;
+  await debeFallar(conRol(u, `update public."${tablaMov}" set "${colCant}" = "${colCant}"${filtroEsp}`, prm), RE_DENEGADO, `UPDATE directo al registro (${tablaMov}.${colCant}) como authenticated falla por permisos`);
+  await debeFallar(conRol(u, `delete from public."${tablaMov}"${filtroEsp}`, prm), RE_DENEGADO, 'DELETE directo al registro como authenticated falla por permisos');
+  await debeFallar(conRol(u, `insert into public."${tablaMov}" default values`), RE_DENEGADO, 'INSERT directo al registro como authenticated falla por permisos');
+  // Ni el superusuario puede editar o borrar movimientos directamente (trigger de inmutabilidad).
+  const nMovU = await contar(`select count(*) from public."${tablaMov}" where espacio_id = $1`, [esp]);
+  await debeFallar(db.transaction((tx) => tx.query(`update public."${tablaMov}" set nota = 'alterado' where espacio_id = $1`, [esp])), /no se puede modificar/i, 'ni con privilegios se puede modificar un movimiento (trigger)');
+  await debeFallar(db.transaction((tx) => tx.query(`delete from public."${tablaMov}" where espacio_id = $1`, [esp])), /no se puede borrar/i, 'ni con privilegios se puede borrar un movimiento directamente (trigger)');
+  ok((await contar(`select count(*) from public."${tablaMov}" where espacio_id = $1`, [esp])) === nMovU, `el registro conserva sus ${nMovU} movimientos`);
   ok((await huella(tablaMov)) === hMov, 'el registro quedó idéntico');
 
   const huellas = {};
   for (const t of [...tablasNuevasR, 'cargas', 'unidades']) huellas[t] = await huella(t);
   for (const t of [...tablasNuevasR, 'cargas']) {
     const cols = await columnas(t);
-    const c0 = cols.find((c) => c !== 'id') ?? cols[0];
+    const c0 = (await editables(t))[0] ?? cols[0];
     for (const [nombre, sql] of [
       ['INSERT', `insert into public."${t}" default values`],
       ['UPDATE', `update public."${t}" set "${c0}" = "${c0}"`],
@@ -848,12 +987,15 @@ await seccion('Chofer: sin inventario ni carga; solo su propio plan_carga', asyn
       num(pC.totales.cajas) === 24 && cerca(num(pC.totales.peso_kg), 1480) && pC.lineas.length === 3 && pC.traspaso?.folio === 'TR-024',
       `Carlos ve su plan_carga de T-08 (${pC.totales.cajas} cajas, ${pC.totales.peso_kg} kg)`,
     );
-    const pAjeno = await falla(plan(u, 'V-01'));
-    if (pAjeno !== null) ok(true, `plan_carga de V-01 (ajena) se rechaza para Carlos: ${pAjeno}`);
-    else {
-      const p = await plan(u, 'V-01');
-      ok(p.lineas.length === 0 && p.traspaso === null && num(p.totales.cajas) === 0, 'plan_carga de V-01 (ajena) no muestra líneas ni traspaso a Carlos', `líneas: ${p.lineas.length}, traspaso: ${p.traspaso?.folio}`);
-    }
+    await debeFallar(plan(u, 'V-01'), /tu unidad|solo puedes/i, 'plan_carga de V-01 (unidad ajena) se rechaza para Carlos');
+    await debeFallar(plan(u, 'NO-EXISTE'), /no encontrad|no existe/i, 'plan_carga de un código inexistente se rechaza para Carlos');
+    const patioC = await rpc(u, 'patio_flota');
+    formaLista(patioC, 'UnidadPatio', 'patio_flota() del chofer');
+    ok(
+      patioC.length === 1 && patioC[0].codigo === 'T-08' && patioC[0].chofer === 'Carlos Méndez' && num(patioC[0].cajas) === 24,
+      `patio_flota del chofer: solo su unidad (${patioC.map((x) => x.codigo).join(', ')})`,
+    );
+    ok(mismo(await rpc(u, 'modelos_vehiculo'), modelos), 'modelos_vehiculo del chofer: el mismo catálogo global (no trae datos del espacio)');
     if (tablaMov) {
       const n = (await conRol(u, `select count(*)::int as n from public."${tablaMov}"`))[0].n;
       ok(n === 0, `SELECT directo al registro (${tablaMov}) como chofer: ${n} filas`);
@@ -890,22 +1032,36 @@ await seccion('Aislamiento entre espacios', async () => {
   const prodO = invO.productos.find((p) => num(invO.existencias.find((e) => e.producto_id === p.id && e.sucursal_id === CEDISo.id)?.existencia) > 0) ?? invO.productos[0];
   const antesU = await foto(u, 'V-01');
   const antesO = await foto(otro, 'V-01');
-  await debeFallar(agregar(otro, V01.id, prodO.id, 1), null, 'no puede agregar_carga a la unidad_id ajena');
-  await debeFallar(agregar(otro, V01o.id, chico.id, 1), null, 'no puede subir a su unidad un producto_id ajeno');
-  if (lineaU) await debeFallar(quitar(otro, lineaU.id, null), null, 'no puede quitar_carga de una línea ajena');
-  await debeFallar(rpc(otro, 'asignar_modelo', { p_unidad: V01.id, p_modelo: modelos[0].id }), null, 'no puede asignar_modelo a la unidad ajena');
-  await debeFallar(mover(otro, CEDIS.id, chico.id, 'entrada', 5), null, 'no puede registrar_movimiento con sucursal y producto ajenos');
-  await debeFallar(mover(otro, CEDISo.id, chico.id, 'entrada', 5), null, 'no puede registrar_movimiento con producto ajeno en su sucursal');
-  await debeFallar(mover(otro, CEDIS.id, prodO.id, 'entrada', 5), null, 'no puede registrar_movimiento en sucursal ajena');
-  await debeFallar(rpc(otro, 'fijar_minimo', { p_sucursal: CEDIS.id, p_producto: chico.id, p_minimo: 50 }), null, 'no puede fijar_minimo con ids ajenos');
-  await debeFallar(rpc(otro, 'recibir_traspaso', { p_traspaso: tr024.id }), null, 'no puede recibir_traspaso ajeno');
-  const mG = await falla(rpc(otro, 'guardar_producto', productoBase('PRB-ROBADO', { p_id: chico.id, p_descripcion: 'Robado' })));
+  await debeFallar(agregar(otro, V01.id, prodO.id, 1), RE_NO_ENCONTRADO, 'no puede agregar_carga a la unidad_id ajena');
+  await debeFallar(agregar(otro, V01o.id, chico.id, 1), RE_NO_ENCONTRADO, 'no puede subir a su unidad un producto_id ajeno');
+  if (lineaU) await debeFallar(quitar(otro, lineaU.id, null), RE_NO_ENCONTRADO, 'no puede quitar_carga de una línea ajena');
+  await debeFallar(rpc(otro, 'asignar_modelo', { p_unidad: V01.id, p_modelo: modelos[0].id }), RE_NO_ENCONTRADO, 'no puede asignar_modelo a la unidad ajena');
+  await debeFallar(mover(otro, CEDIS.id, chico.id, 'entrada', 5), RE_NO_ENCONTRADO, 'no puede registrar_movimiento con sucursal y producto ajenos');
+  await debeFallar(mover(otro, CEDISo.id, chico.id, 'entrada', 5), RE_NO_ENCONTRADO, 'no puede registrar_movimiento con producto ajeno en su sucursal');
+  await debeFallar(mover(otro, CEDIS.id, prodO.id, 'entrada', 5), RE_NO_ENCONTRADO, 'no puede registrar_movimiento en sucursal ajena');
+  await debeFallar(rpc(otro, 'fijar_minimo', { p_sucursal: CEDIS.id, p_producto: chico.id, p_minimo: 50 }), RE_NO_ENCONTRADO, 'no puede fijar_minimo con ids ajenos');
+  await debeFallar(rpc(otro, 'recibir_traspaso', { p_traspaso: tr024.id }), RE_NO_ENCONTRADO, 'no puede recibir_traspaso ajeno');
+  const mG = await debeFallar(rpc(otro, 'guardar_producto', productoBase('PRB-ROBADO', { p_id: chico.id, p_descripcion: 'Robado' })), RE_NO_ENCONTRADO, 'guardar_producto con id de producto ajeno se rechaza');
   const chicoDespues = (await inventario(u)).productos.find((p) => p.id === chico.id);
-  ok(chicoDespues?.descripcion !== 'Robado' && chicoDespues?.sku === 'PRB-CHICO', `guardar_producto con id ajeno no modifica el producto ajeno${mG ? ` (rechazado: ${mG})` : ''}`);
+  ok(chicoDespues?.descripcion !== 'Robado' && chicoDespues?.sku === 'PRB-CHICO', `guardar_producto con id ajeno no modifica el producto ajeno${mG ? ` (${mG})` : ''}`);
   const pO = await plan(otro, 'V-01');
   ok(pO.unidad.id === V01o.id && pO.unidad.id !== V01.id, 'plan_carga(V-01) resuelve la unidad del espacio propio');
   ok((await foto(u, 'V-01')) === antesU, 'el espacio del primero quedó intacto');
   ok((await foto(otro, 'V-01')) === antesO, 'los intentos fallidos no dejaron cambios en el espacio del otro');
+  // El SKU es único POR ESPACIO: el otro puede usar PRB-CHICO sin chocar ni ver el del primero.
+  const invO2 = await rpc(otro, 'guardar_producto', productoBase('PRB-CHICO', { p_descripcion: 'Caja chica del otro (demo)' }));
+  const chicoO = productoSku(invO2, 'PRB-CHICO');
+  ok(chicoO && chicoO.id !== chico.id && chicoO.espacio_id === espOtro && chicoO.descripcion === 'Caja chica del otro (demo)', 'otro visitante crea su propio PRB-CHICO (SKU único por espacio, no global)');
+  const mDup = await debeFallar(rpc(otro, 'guardar_producto', productoBase('PRB-CHICO')), /sku|existe|duplicad/i, 'el SKU duplicado dentro del espacio del otro se rechaza');
+  ok(mDup !== null && !mDup.includes(chico.id) && !/editada/i.test(mDup), 'el rechazo por duplicado no filtra datos del primer espacio', mDup);
+  ok((await inventario(u)).productos.filter((p) => p.sku === 'PRB-CHICO').length === 1, 'el primero sigue con un solo PRB-CHICO (el suyo)');
+  const idsUnidadesO = new Set(tabO.unidades.map((x) => x.id));
+  const patioO = await rpc(otro, 'patio_flota');
+  ok(patioO.length === tabO.unidades.length && patioO.every((x) => idsUnidadesO.has(x.id)), `patio_flota del otro: solo sus ${patioO.length} unidades`);
+  const idsLineasU = new Set(pT08_0.lineas.map((x) => x.id));
+  const pT08o = await plan(otro, 'T-08');
+  ok(pT08o.unidad.id !== T08.id && pT08o.lineas.length > 0 && !pT08o.lineas.some((x) => idsLineasU.has(x.id)), 'plan_carga(T-08) del otro: su unidad y sus líneas, ninguna del primero');
+  ok(!pT08o.disponibles.some((d) => idsU.has(d.id)), 'plan_carga del otro: disponibles solo con productos propios');
 });
 
 // =====================================================================
@@ -1002,15 +1158,58 @@ await seccion('Recepción de TR-024 en Sucursal Naucalpan (idempotente) y report
     'la segunda recepción no duplica existencias ni movimientos',
   );
   const tr025 = porFolio(tab.traspasos, 'TR-025');
-  await debeFallar(rpc(u, 'recibir_traspaso', { p_traspaso: tr025.id }), /entregad|no se ha entregado|pendiente|estado/i, 'no se recibe un traspaso que no está entregado (TR-025)');
+  await rechazoLimpio(u, 'V-02', () => rpc(u, 'recibir_traspaso', { p_traspaso: tr025.id }), /entreg|programad|estado|pendiente/i, 'no se recibe un traspaso que no está entregado (TR-025, programado)');
   await debeFallar(rpc(u, 'recibir_traspaso', { p_traspaso: randomUUID() }), /no encontrad|no existe/i, 'recibir_traspaso con id inexistente se rechaza');
   const desc = cuadreRegistro(iD);
   ok(desc.length === 0, 'el registro sigue cuadrando tras la recepción', desc.slice(0, 6).join('; '));
+  const descBD = await cuadreBD(db, esp);
+  ok(descBD.length === 0, 'la tabla completa del registro cuadra tras la recepción', descBD.join('; '));
+
+  // T-08 después de entregar y recibir: la carga entregada ya no cuenta a bordo y la unidad vuelve a poder cargar.
+  const pT = await plan(u, 'T-08');
+  ok(
+    pT.traspaso?.folio !== 'TR-024' && pT.lineas.length === 0 && num(pT.totales.cajas) === 0 && num(pT.totales.peso_kg) === 0 &&
+      num(pT.totales.volumen_m3) === 0 && num(pT.totales.pct_peso) === 0,
+    `plan_carga(T-08) tras la recepción: sin TR-024 y vacía (${pT.totales.cajas} cajas, ${pT.totales.peso_kg} kg, traspaso ${pT.traspaso?.folio ?? 'ninguno'})`,
+    JSON.stringify({ traspaso: pT.traspaso, totales: pT.totales }),
+  );
+  ok(pT.unidad.estado !== 'en_ruta', `T-08 ya no está en ruta (estado ${pT.unidad.estado})`);
+  const pp = (await rpc(u, 'patio_flota')).find((x) => x.codigo === 'T-08');
+  ok(num(pp.cajas) === 0 && num(pp.carga_kg) === 0, `patio_flota: T-08 con ${pp.cajas} cajas y ${pp.carga_kg} kg (la carga entregada no sigue a bordo)`);
+  const pA = await agregar(u, T08.id, chico.id, 1);
+  const lA = pA.lineas.find((x) => x.producto_id === chico.id);
+  ok(lA && num(pA.totales.cajas) === 1 && lA.traspaso_id === (pA.traspaso?.id ?? null), 'agregar_carga en T-08 ya no se rechaza por tránsito (1 caja a bordo)');
+  const pQ = await quitar(u, lA.id, null);
+  ok(num(pQ.totales.cajas) === 0 && pQ.lineas.length === 0, '(restauración) se baja la caja de T-08');
   const rep = await rpc(u, 'reporte', { p_desde: hoy, p_hasta: hoy });
   ok(
     rep.kpis.entregados === 1 && Number(rep.kpis.pct_completado) === 50 && Number(rep.kpis.pct_puntual) === 100,
     `el reporte sigue dando 50 % completado y 100 % puntual (${JSON.stringify(rep.kpis)})`,
   );
+});
+
+// =====================================================================
+await seccion('Registro con más de 300 movimientos: tope, orden y desempate en la misma transacción', async () => {
+  const w = await nuevoUsuario();
+  const sw = await rpc(w, 'iniciar_demo');
+  const invW0 = await inventario(w);
+  const cedisW = porNombre(invW0.sucursales, 'CEDIS Tlalnepantla');
+  const prodW = productoSku(invW0, 'ABA-045');
+  const e0 = existenciaDe(invW0, cedisW.id, prodW.id);
+  const N = 305;
+  // 305 entradas de 1 en UNA transacción (mismo now()): el orden solo lo puede dar el desempate por captura.
+  await db.query(`select privado.mover_inventario($1, $2, $3, 1, 'entrada', null, null, null, 'Entrada masiva de prueba (demo)') from generate_series(1, ${N})`, [sw.espacio_id, cedisW.id, prodW.id]);
+  const nBD = await contar(`select count(*) from public.movimientos_inventario where espacio_id = $1`, [sw.espacio_id]);
+  const invW = await inventario(w);
+  const ms = invW.movimientos;
+  ok(nBD === invW0.movimientos.length + N && ms.length === 300, `inventario() devuelve 300 de ${nBD} movimientos`);
+  ok(existenciaDe(invW, cedisW.id, prodW.id) === e0 + N, `existencia ${e0} → ${e0 + N}`);
+  ok(ms[0]?.sku === 'ABA-045' && num(ms[0].existencia_resultante) === e0 + N, `el primero es el último capturado (resultante ${ms[0]?.existencia_resultante} = ${e0 + N})`);
+  const fueraDeOrden = ms.findIndex((m, i) => m.sku !== 'ABA-045' || num(m.existencia_resultante) !== e0 + N - i);
+  ok(fueraDeOrden === -1, 'los 300 van del más nuevo al más viejo con desempate exacto (resultantes estrictamente decrecientes de 1 en 1)', fueraDeOrden >= 0 ? `posición ${fueraDeOrden}: ${descMov(ms[fueraDeOrden])}` : undefined);
+  ok(new Set(ms.map((m) => m.creado_en)).size === 1, 'los 300 comparten la misma hora de captura (el orden sale del desempate)');
+  const descBD = await cuadreBD(db, sw.espacio_id);
+  ok(descBD.length === 0, 'la tabla completa (más de 300 movimientos) cuadra con las existencias', descBD.join('; '));
 });
 
 // =====================================================================
@@ -1028,6 +1227,8 @@ await seccion('reiniciar_demo vuelve a sembrar el inventario', async () => {
   ok(mismo(r.pendientes, resumen0.pendientes), 'recepciones pendientes como al inicio');
   const desc = cuadreRegistro(invR);
   ok(desc.length === 0, 'el registro sembrado cuadra', desc.slice(0, 6).join('; '));
+  const descBD = await cuadreBD(db, esp);
+  ok(descBD.length === 0, 'la tabla completa del registro sembrado cuadra', descBD.join('; '));
   const pT = await plan(u, 'T-08');
   ok(num(pT.totales.cajas) === 24 && cerca(num(pT.totales.peso_kg), 1480) && pT.traspaso?.estado === 'en_transito', 'T-08 vuelve a 24 cajas / 1480 kg en tránsito');
   const patioR = await rpc(u, 'patio_flota');
@@ -1041,61 +1242,77 @@ await seccion('reiniciar_demo vuelve a sembrar el inventario', async () => {
 });
 
 // =====================================================================
-await seccion('asegurar_inventario siembra un espacio creado antes de la migración (sin productos)', async () => {
+await seccion('Espacio creado antes de la migración: el front lo siembra solo con inventario() / plan_carga()', async () => {
   const db2 = new PGlite();
   const c2 = cliente(db2);
+  try {
   await db2.exec(stub);
   for (const f of migPrevias) await db2.exec(leerMig(f));
-  const v = await c2.nuevoUsuario();
+  const v = await c2.nuevoUsuario(); // su primera llamada será inventario()
   const sv = await c2.rpc(v, 'iniciar_demo');
   const espV = sv.espacio_id;
+  const w = await c2.nuevoUsuario(); // su primera llamada será plan_carga('T-08')
+  const sw = await c2.rpc(w, 'iniciar_demo');
+  const espW = sw.espacio_id;
   for (const f of migNuevas) await db2.exec(leerMig(f));
-  ok(true, 'la migración nueva se aplica sobre una base con un espacio ya existente');
+  ok(true, 'la migración nueva se aplica sobre una base con espacios ya existentes');
+  const tProd = tablaProd ?? 'productos';
+  const nProdDe = (e) => c2.contar(`select count(*) from public."${tProd}" where espacio_id = $1`, [e]);
+  const nV0 = await nProdDe(espV);
+  const nW0 = await nProdDe(espW);
+  ok(true, `tras la migración: ${nV0} y ${nW0} productos en los espacios previos (0 = se siembran al primer uso)`);
+
+  // Camino real del front: inventario() directo, sin pasos manuales.
+  const invV = await c2.rpc(v, 'inventario');
+  const nV1 = await nProdDe(espV);
+  ok(nV1 > 0 && invV.productos.length === nV1, `inventario() siembra el espacio previo (${nV1} productos)`);
+  ok(invV.existencias.some((e) => num(e.existencia) > 0) && invV.movimientos.length > 0, `inventario() del espacio previo: existencias y ${invV.movimientos.length} movimientos en el registro`);
+  ok(invV.productos.every((p) => p.espacio_id === espV), 'los productos sembrados son del espacio correcto');
+  const dV = cuadreRegistro(invV);
+  ok(dV.length === 0, 'el registro del espacio previo cuadra (inventario())', dV.slice(0, 6).join('; '));
+  const dVBD = await cuadreBD(db2, espV);
+  ok(dVBD.length === 0, 'la tabla completa del registro del espacio previo cuadra', dVBD.join('; '));
+  const invV2 = await c2.rpc(v, 'inventario');
+  ok(mismo(resumenInventario(invV2), resumenInventario(invV)) && (await nProdDe(espV)) === nV1, 'llamar inventario() otra vez no vuelve a sembrar (idempotente)');
+  const pV = await c2.rpc(v, 'plan_carga', { p_codigo: 'T-08' });
+  ok(
+    num(pV.totales.cajas) === 24 && cerca(num(pV.totales.peso_kg), 1480) && pV.unidad.modelo_id === 'camion-2t' && pV.lineas.every((l) => l.producto_id),
+    `espacio previo: plan_carga(T-08) = ${pV.totales.cajas} cajas, ${pV.totales.peso_kg} kg, modelo ${pV.unidad.modelo_id}, líneas ligadas a producto`,
+  );
+
+  // Otro espacio previo cuya PRIMERA llamada es plan_carga('T-08').
+  const pW = await c2.rpc(w, 'plan_carga', { p_codigo: 'T-08' });
+  ok(
+    (await nProdDe(espW)) > 0 && num(pW.totales.cajas) === 24 && cerca(num(pW.totales.peso_kg), 1480) && pW.unidad.modelo_id === 'camion-2t' &&
+      pW.lineas.every((l) => l.producto_id && num(l.largo_cm) > 0) && pW.disponibles.length > 0,
+    `plan_carga(T-08) como primera llamada siembra y responde: ${pW.totales.cajas} cajas, ${pW.totales.peso_kg} kg, ${pW.disponibles.length} disponibles`,
+  );
+  const patioW = await c2.rpc(w, 'patio_flota');
+  ok(patioW.length === 4 && patioW.every((x) => x.modelo_id), 'patio_flota del espacio previo: 4 unidades, todas con modelo');
+  const dW = await cuadreBD(db2, espW);
+  ok(dW.length === 0, 'el registro del espacio sembrado por plan_carga cuadra', dW.join('; '));
+  ok(!(await c2.rpc(w, 'inventario')).productos.some((p) => p.espacio_id !== espW), 'cada espacio previo quedó con sus propios productos');
+
+  // Secundario: la función interna también es idempotente y respeta lo ya sembrado.
   const fn = (await db2.query(`
     select n.nspname as esquema, p.pronargs as nargs from pg_proc p join pg_namespace n on n.oid = p.pronamespace
      where p.proname = 'asegurar_inventario' and n.nspname in ('public', 'privado')`)).rows;
   if (!ok(fn.length > 0, `existe asegurar_inventario (${fn.map((x) => `${x.esquema}/${x.nargs} args`).join(', ')})`)) return;
-  const tProd = tablaProd ?? 'productos';
-  const nProd = () => c2.contar(`select count(*) from public."${tProd}" where espacio_id = $1`, [espV]);
-  const n0 = await nProd();
-  if (n0 > 0) {
-    // La migración ya sembró el espacio existente: lo vaciamos para probar la siembra desde cero.
-    const vaciar = await falla(db2.transaction(async (tx) => {
-      if (tablaMov) await tx.query(`delete from public."${tablaMov}" where espacio_id = $1`, [espV]);
-      if (tablaExist) {
-        const cols = (await tx.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = $1`, [tablaExist])).rows.map((x) => x.column_name);
-        if (cols.includes('espacio_id')) await tx.query(`delete from public."${tablaExist}" where espacio_id = $1`, [espV]);
-        else await tx.query(`delete from public."${tablaExist}" where producto_id in (select id from public."${tProd}" where espacio_id = $1)`, [espV]);
-      }
-      const colsCarga = (await tx.query(`select column_name from information_schema.columns where table_schema = 'public' and table_name = 'cargas'`)).rows.map((x) => x.column_name);
-      if (colsCarga.includes('producto_id')) await tx.query(`update public.cargas set producto_id = null where espacio_id = $1`, [espV]);
-      await tx.query(`delete from public."${tProd}" where espacio_id = $1`, [espV]);
-    }));
-    ok(vaciar === null, `(preparación) la migración ya había sembrado ${n0} productos; se vacía el espacio para probar desde cero`, vaciar);
-  } else ok(true, 'el espacio existente quedó sin productos tras la migración (caso a sembrar)');
-  ok((await nProd()) === 0, 'antes de asegurar_inventario: 0 productos en el espacio');
   const llamar = async () => {
     const f = fn.find((x) => x.esquema === 'public') ?? fn[0];
     if (f.esquema === 'public' && Number(f.nargs) === 0) return c2.rpc(v, 'asegurar_inventario');
     if (f.esquema === 'public') return c2.conRol(v, 'select public.asegurar_inventario(public.mi_espacio()) as r');
     return db2.query(Number(f.nargs) === 0 ? 'select privado.asegurar_inventario()' : 'select privado.asegurar_inventario($1)', Number(f.nargs) === 0 ? [] : [espV]);
   };
+  const movsV = () => c2.contar(`select count(*) from public.movimientos_inventario where espacio_id = $1`, [espV]);
+  const mv0 = await movsV();
   await llamar();
-  const n1 = await nProd();
-  ok(n1 > 0, `asegurar_inventario siembra el espacio (${n1} productos)`);
-  const invV = await c2.rpc(v, 'inventario');
-  ok(invV.productos.length === n1 && invV.existencias.some((e) => num(e.existencia) > 0), `inventario() del espacio sembrado: ${invV.productos.length} productos con existencias`);
-  ok(invV.productos.every((p) => p.espacio_id === espV), 'los productos sembrados son del espacio correcto');
   await llamar();
-  ok((await nProd()) === n1, 'asegurar_inventario es idempotente (no duplica productos)');
-  const pT = await c2.rpc(v, 'plan_carga', { p_codigo: 'T-08' });
-  ok(
-    num(pT.totales.cajas) === 24 && cerca(num(pT.totales.peso_kg), 1480) && pT.unidad.modelo_id === 'camion-2t',
-    `espacio previo: plan_carga(T-08) = ${pT.totales.cajas} cajas, ${pT.totales.peso_kg} kg, modelo ${pT.unidad.modelo_id}`,
-  );
-  const desc = cuadreRegistro(invV);
-  ok(desc.length === 0, 'el registro del espacio sembrado cuadra', desc.slice(0, 6).join('; '));
-  await db2.close();
+  ok((await nProdDe(espV)) === nV1 && (await movsV()) === mv0, 'asegurar_inventario (función interna) sobre un espacio ya sembrado no duplica productos ni movimientos');
+  ok(mismo(resumenInventario(await c2.rpc(v, 'inventario')), resumenInventario(invV)), 'el inventario del espacio previo queda igual tras llamarla de nuevo');
+  } finally {
+    await db2.close();
+  }
 });
 
 terminar();

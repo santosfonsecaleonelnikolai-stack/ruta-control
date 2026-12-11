@@ -86,7 +86,8 @@ function verificar(nombre, c, items, res) {
   const limite = new Map()
   for (const b of cajas) {
     const it = porSku.get(b.sku)
-    const maxAp = Math.max(1, Math.floor(it.max_apilado))
+    // una caja no apilable sólo impide que se ponga algo encima: su max_apilado no limita la columna de abajo
+    const maxAp = it.apilable !== false ? Math.max(1, Math.floor(it.max_apilado)) : Infinity
     if (b.y <= EPS) {
       nivel.set(b.key, 1)
       limite.set(b.key, maxAp)
@@ -138,6 +139,46 @@ function verificar(nombre, c, items, res) {
   const vol = cajas.reduce((s, b) => s + b.l * b.a * b.h, 0)
   ok(Math.abs(res.volumen_m3 - vol / 1e6) < 1e-3, `${nombre}: volumen_m3 incorrecto`)
   return fallas === antes
+}
+
+const fueraDe = (r) => r.no_colocadas.reduce((s, n) => s + n.cantidad, 0)
+const traslapan = (q, o) => q.x < o.x + o.l - EPS && o.x < q.x + q.l - EPS && q.y < o.y + o.h - EPS &&
+  o.y < q.y + q.h - EPS && q.z < o.z + o.a - EPS && o.z < q.z + q.a - EPS
+
+/**
+ * probarCajaExtra debe coincidir con empacar():
+ *  cabe ⇔ empacar(items) y empacar(items + 1 extra) acomodan todo;
+ *  adicionales_max = k ⇒ empacar(items + k) acomoda todo y empacar(items + k + 1) no (salvo k = 999).
+ */
+function coincideConEmpacar(nombre, c, items, extra, base, p) {
+  const r1 = empacar(c, [...items, { ...extra, cantidad: 1 }])
+  const esperado = fueraDe(base) === 0 && fueraDe(r1) === 0
+  ok(p.cabe === esperado, `${nombre}: probarCajaExtra dice cabe=${p.cabe}, empacar con la caja extra dice ${esperado}`)
+  if (p.cabe) {
+    const q = p.caja
+    ok(q && q.key === `${extra.sku}#prueba`, `${nombre}: key de la caja de prueba`)
+    const libreEnBase = !base.colocadas.some((o) => traslapan(q, o))
+    const comoReacomodo = r1.colocadas.some((o) => o.sku === q.sku && Math.abs(o.x - q.x) < EPS && Math.abs(o.y - q.y) < EPS &&
+      Math.abs(o.z - q.z) < EPS && o.l === q.l && o.a === q.a)
+    ok(libreEnBase || comoReacomodo, `${nombre}: la caja de prueba traslapa el acomodo mostrado y no es la del reacomodo`)
+    ok(q.x >= -EPS && q.y >= -EPS && q.z >= -EPS && q.x + q.l <= c.largo_cm + EPS && q.y + q.h <= c.alto_cm + EPS &&
+      q.z + q.a <= c.ancho_cm + EPS, `${nombre}: la caja de prueba sale`)
+    const n = p.adicionales_max
+    ok(n >= 1 && n <= 999, `${nombre}: adicionales_max fuera de rango (${n})`)
+    const porPeso = extra.peso_kg > 0 ? Math.floor((c.capacidad_kg - base.peso_kg + 1e-6) / extra.peso_kg) : Infinity
+    ok(n <= porPeso, `${nombre}: adicionales_max rebasa lo que permite el peso`)
+    const conN = empacar(c, [...items, { ...extra, cantidad: n }])
+    ok(fueraDe(conN) === 0, `${nombre}: con adicionales_max=${n} empacar deja ${fueraDe(conN)} cajas fuera`)
+    if (n < 999) {
+      const conN1 = empacar(c, [...items, { ...extra, cantidad: n + 1 }])
+      ok(fueraDe(conN1) > 0, `${nombre}: adicionales_max=${n} se queda corto (con ${n + 1} todavía cabe todo)`)
+    }
+  } else {
+    ok(p.adicionales_max === 0 && p.caja === null && (p.motivo === 'peso' || p.motivo === 'espacio'), `${nombre}: no cabe mal formado`)
+    const pesoCon = base.peso_kg + extra.peso_kg
+    if (p.motivo === 'peso') ok(pesoCon > c.capacidad_kg + 1e-6, `${nombre}: motivo peso sin rebasar la capacidad`)
+    else ok(pesoCon <= c.capacidad_kg + 1e-6 || extra.peso_kg === 0, `${nombre}: rebasa la capacidad y el motivo no es peso`)
+  }
 }
 
 const CAMION = { largo_cm: 620, ancho_cm: 245, alto_cm: 240, capacidad_kg: 8000 }
@@ -273,18 +314,23 @@ seccion('Aleatorias (30 escenarios)')
     const p1 = probarCajaExtra(c, items, extra)
     const p2 = probarCajaExtra(c, items, extra)
     ok(JSON.stringify(p1) === JSON.stringify(p2), `aleatorio#${s}: probarCajaExtra no es determinista`)
-    if (p1.cabe) {
-      const q = p1.caja
-      const choca = a.colocadas.some((o) => q.x < o.x + o.l - EPS && o.x < q.x + q.l - EPS && q.y < o.y + o.h - EPS &&
-        o.y < q.y + q.h - EPS && q.z < o.z + o.a - EPS && o.z < q.z + q.a - EPS)
-      ok(!choca, `aleatorio#${s}: la caja de prueba traslapa`)
-      ok(q.x + q.l <= c.largo_cm + EPS && q.y + q.h <= c.alto_cm + EPS && q.z + q.a <= c.ancho_cm + EPS, `aleatorio#${s}: la caja de prueba sale`)
-      ok(p1.adicionales_max >= 1 && p1.adicionales_max <= 999, `aleatorio#${s}: adicionales_max fuera de rango`)
-      const porPeso = Math.floor((c.capacidad_kg - a.peso_kg + 1e-6) / extra.peso_kg)
-      ok(p1.adicionales_max <= porPeso, `aleatorio#${s}: adicionales_max rebasa lo que permite el peso`)
-    } else ok(p1.adicionales_max === 0 && p1.caja === null && (p1.motivo === 'peso' || p1.motivo === 'espacio'), `aleatorio#${s}: no cabe mal formado`)
+    coincideConEmpacar('aleatorio#' + s, c, items, extra, a, p1)
   }
   ok(malos === 0, `${malos} escenarios aleatorios con reglas rotas`)
+  // cargas más chicas (la mayoría sí cabe): ahí es donde 'cabe' y adicionales_max importan
+  let conCabe = 0
+  for (let s = 101; s <= 140; s++) {
+    const c = s % 2 ? CAMION : CAMIONETA
+    const items = itemsAleatorios(s, 2 + (s % 6), s % 2 ? 90 : 35)
+    const a = empacar(c, items)
+    if (!verificar('chica#' + s, c, items, a)) malos++
+    const extra = { ...items[s % items.length], cantidad: 1 }
+    const p = probarCajaExtra(c, items, extra)
+    if (p.cabe) conCabe++
+    coincideConEmpacar('chica#' + s, c, items, extra, a, p)
+  }
+  ok(malos === 0, `${malos} escenarios (chicos) con reglas rotas`)
+  ok(conCabe >= 20, `cargas chicas: sólo ${conCabe} de 40 con 'cabe' (se esperaban más para probar adicionales_max)`)
   // paleta: ningún color verde (G nunca es el canal dominante) y estable
   for (let i = 0; i < 200; i++) {
     const col = colorDeSku('P-' + i)

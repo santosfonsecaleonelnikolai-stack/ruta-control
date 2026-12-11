@@ -9,7 +9,7 @@
   margin-bottom: 4px;
 }
 
-/* ---------- 2 columnas: red + mapa | detalle + folios ---------- */
+/* ---------- 2 columnas: red + folios | mapa (a la derecha) + detalle ---------- */
 .trp-grid {
   display: grid;
   gap: 16px;
@@ -29,6 +29,14 @@
   .trp-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* En una columna: red, mapa, detalle y al final la lista de folios. */
+  .trp-col {
+    display: contents;
+  }
+  .trp-area-red { order: 1; }
+  .trp-area-mapa { order: 2; }
+  .trp-area-detalle { order: 3; }
+  .trp-area-lista { order: 4; }
 }
 
 /* ---------- Avisos de página ---------- */

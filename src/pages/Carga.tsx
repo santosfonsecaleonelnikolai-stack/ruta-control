@@ -163,14 +163,14 @@ class Limite3D extends Component<{ children: ReactNode }, { error: string | null
     const { error } = this.state
     if (error) {
       // un módulo lazy que no cargó queda rechazado en caché: solo se recupera recargando la página
-      const esModulo = /dynamically imported module|module script|chunk|import/i.test(error)
+      const esModulo = /dynamically imported module|module script|requested module|export named|chunk|import/i.test(error)
       return (
         <div className="cg-sin3d" role="alert">
           <MonitorX size={28} aria-hidden />
           <strong>No se pudo mostrar la vista 3D</strong>
           <span>
             {esModulo
-              ? 'La vista 3D no terminó de descargarse (¿se cortó la conexión?).'
+              ? 'La vista 3D no terminó de cargar (se cortó la conexión o el código se está actualizando).'
               : 'Puede que este navegador o equipo no tenga WebGL disponible, o que la escena haya fallado.'}{' '}
             El peso, la lista de carga y la prueba de «¿cabe una caja más?» siguen funcionando.
           </span>
@@ -785,6 +785,7 @@ function Tablero({
                   descripciones={descripciones}
                   colorPor={colorPor}
                   onColorPorChange={setColorPor}
+                  capacidadKg={capacidad}
                   alto={CONFIG.altoEscena}
                 />
               </Vista3D>
@@ -851,7 +852,14 @@ function Tablero({
             }
             acciones={mostrarPrevia ? <EtiquetaDemo>Vista previa</EtiquetaDemo> : undefined}
           >
-            <Peso1D empaque={empaqueVisible} capacidadKg={capacidad} volumenMaxM3={volumenMax} largoCm={contenedor.largo_cm} modelo={modelo} />
+            <Peso1D
+              empaque={empaqueVisible}
+              capacidadKg={capacidad}
+              volumenMaxM3={volumenMax}
+              largoCm={contenedor.largo_cm}
+              anchoCm={contenedor.ancho_cm}
+              modelo={modelo}
+            />
           </Tarjeta>
 
           <Tarjeta
@@ -1280,6 +1288,7 @@ function Tablero({
               onElegir={(id) => setElegidoId(id)}
               elegidoId={elegido?.id ?? null}
               ocupado={bloqueado}
+              lineas={plan.lineas}
             />
           )}
           {elegido && compat && (

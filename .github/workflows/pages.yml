@@ -37,6 +37,8 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          # URL pública (p. ej. https://usuario.github.io/ruta-control/) para og:image absoluta.
+          SITE_URL: ${{ vars.SITE_URL }}
 
       - uses: actions/configure-pages@v5
 

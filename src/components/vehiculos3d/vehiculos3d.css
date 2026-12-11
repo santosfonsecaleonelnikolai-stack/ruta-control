@@ -34,18 +34,26 @@
   border: 1px solid rgba(23, 23, 23, 0.25);
 }
 .vh3d-muestra--carga {
-  background: #c9a46b;
+  /* el componente pasa --vh3d-carga desde su paleta (CONFIG + tema) */
+  background: var(--vh3d-carga, #c9a46b);
 }
 .vh3d-muestra--excede {
-  background: var(--rc-rojo);
+  background: var(--vh3d-excede, var(--rc-rojo));
 }
 .vh3d-muestra--sel {
   background: transparent;
   border: 2px solid var(--rc-rojo);
   border-radius: 50%;
 }
+.vh3d-controles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .vh3d-lienzo {
   position: relative;
+  /* encierra los z-index de las etiquetas Html (drei) dentro del lienzo */
+  isolation: isolate;
   width: 100%;
   min-height: 240px;
   overflow: hidden;
@@ -56,6 +64,10 @@
 }
 .vh3d-lienzo canvas {
   display: block;
+}
+.vh3d-lienzo:focus-visible {
+  outline: 3px solid var(--rc-rojo);
+  outline-offset: 2px;
 }
 .vh3d-ayuda {
   margin: 0;
@@ -77,7 +89,7 @@
   color: var(--rc-gris-700);
   background: repeating-linear-gradient(135deg, var(--rc-blanco) 0 12px, var(--rc-gris-50) 12px 24px);
 }
-.vh3d-sin3d svg {
+.vh3d-sin3d > svg {
   color: var(--rc-rojo);
 }
 .vh3d-sin3d span {
@@ -135,6 +147,10 @@
 .vh3d-etq--excede .vh3d-etq-carga {
   color: var(--rc-rojo);
   font-weight: 700;
+}
+.vh3d-etq-ref {
+  color: var(--rc-ambar);
+  font-weight: 650;
 }
 
 /* lista accesible equivalente */
@@ -205,9 +221,12 @@ div.vh3d-item {
   gap: 5px;
   color: var(--rc-gris-700);
 }
-.vh3d-item--excede .vh3d-item-linea:nth-of-type(4) {
+.vh3d-item--excede .vh3d-item-carga {
   color: var(--rc-rojo);
   font-weight: 650;
+}
+.vh3d-item-ref {
+  color: var(--rc-ambar);
 }
 
 /* medidor 1D compartido */
@@ -361,6 +380,10 @@ div.vh3d-item {
   color: var(--rc-rojo);
   font-weight: 700;
 }
+.vh3d-uso--alto .vh3d-uso-texto {
+  color: var(--rc-ambar);
+  font-weight: 650;
+}
 .vh3d-modelo-alerta {
   padding: 8px 10px;
   border-radius: var(--rc-radio-sm);
@@ -385,6 +408,11 @@ div.vh3d-item {
 }
 .vh3d-modelo-boton {
   min-width: 112px;
+}
+/* aria-disabled: sigue enfocable para leer la razón */
+.vh3d-modelo-boton--restringido {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 @media (max-width: 900px) {

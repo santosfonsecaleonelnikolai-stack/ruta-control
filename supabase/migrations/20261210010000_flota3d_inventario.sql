@@ -98,8 +98,9 @@ create table public.existencias (
   primary key (sucursal_id, producto_id)
 );
 
--- REGISTRO inmutable: no se actualiza nunca; solo desaparece por cascada
--- (al reiniciar el espacio demo se borran sus sucursales, unidades y traspasos).
+-- REGISTRO inmutable: no se actualiza nunca; solo desaparece por cascada de su espacio, sucursal
+-- o producto (al reiniciar el espacio demo). Borrar una unidad o un traspaso NO borra movimientos:
+-- la llave queda en null y el código de unidad y el folio se conservan como texto.
 create table public.movimientos_inventario (
   id uuid primary key default gen_random_uuid(),
   n bigint generated always as identity, -- orden exacto de captura (desempate de creado_en)
@@ -111,8 +112,10 @@ create table public.movimientos_inventario (
   existencia_resultante integer not null check (existencia_resultante >= 0),
   sucursal_id uuid not null references public.sucursales(id) on delete cascade,
   producto_id uuid not null references public.productos(id) on delete cascade,
-  unidad_id uuid references public.unidades(id) on delete cascade,
-  traspaso_id uuid references public.traspasos(id) on delete cascade,
+  unidad_id uuid references public.unidades(id) on delete set null,
+  traspaso_id uuid references public.traspasos(id) on delete set null,
+  unidad_codigo text, -- copia al momento del movimiento
+  folio text,         -- copia al momento del movimiento
   -- referencia informativa a la línea de carga (la línea puede borrarse al bajar toda la carga)
   carga_id uuid,
   usuario uuid default auth.uid(),
@@ -137,6 +140,14 @@ create or replace function privado.movimientos_inmutables() returns trigger
 language plpgsql as $$
 begin
   if tg_op = 'UPDATE' then
+    -- Única excepción: la llave foránea (ON DELETE SET NULL, profundidad ≥ 2) suelta la unidad o el
+    -- traspaso borrados; todo lo demás del movimiento queda idéntico.
+    if pg_trigger_depth() >= 2
+       and (new.unidad_id is null or new.unidad_id is not distinct from old.unidad_id)
+       and (new.traspaso_id is null or new.traspaso_id is not distinct from old.traspaso_id)
+       and (to_jsonb(new) - 'unidad_id' - 'traspaso_id') = (to_jsonb(old) - 'unidad_id' - 'traspaso_id') then
+      return new;
+    end if;
     raise exception 'El registro de inventario no se puede modificar.' using errcode = '42501';
   end if;
   -- DELETE directo (profundidad 1) bloqueado; por cascada de llave foránea la profundidad es ≥ 2.
@@ -152,7 +163,11 @@ create trigger movimientos_inmutables
 
 -- ---------------------------------------------------------------------
 -- 4) Carga a bordo de una unidad y recepción en destino
--- "A bordo" = cargas con unidad_id de la unidad cuyo traspaso es null o no está entregado.
+-- "A bordo" = cargas con unidad_id de la unidad cuyo traspaso es null o no está entregado
+-- (más la carga declarada de un traspaso EN TRÁNSITO que se creó sin líneas).
+-- Una línea sin traspaso ("suelta") solo existe con la unidad en patio: se liga sola al
+-- traspaso programado que se le asigne después a la unidad desde la misma sucursal, y una
+-- unidad con líneas sueltas no se puede despachar (ver triggers de traspasos más abajo).
 -- ---------------------------------------------------------------------
 alter table public.cargas alter column traspaso_id drop not null;
 alter table public.cargas add column producto_id uuid references public.productos(id) on delete set null;
@@ -208,14 +223,13 @@ language sql stable as $$
     'volumen_m3', m.volumen_m3, 'carroceria', m.carroceria, 'ejes', m.ejes, 'color', m.color)
 $$;
 
--- Modelo por omisión: el más chico del mismo tipo que aguanta la capacidad actual.
+-- Modelo por omisión: el más chico que aguanta la capacidad actual, de preferencia del mismo tipo.
+-- Si ninguno la aguanta: null (el operador elige el modelo; nunca un modelo que aguante menos que la unidad).
 create or replace function privado.modelo_sugerido(p_tipo text, p_capacidad numeric) returns text
 language sql stable as $$
   select mo.id from public.modelos_vehiculo mo
-  where mo.tipo = p_tipo
-  order by (mo.capacidad_kg >= p_capacidad) desc,
-           case when mo.capacidad_kg >= p_capacidad then mo.capacidad_kg end asc,
-           mo.capacidad_kg desc
+  where mo.capacidad_kg >= p_capacidad
+  order by (mo.tipo = p_tipo) desc, mo.capacidad_kg, mo.orden, mo.id
   limit 1
 $$;
 
@@ -235,18 +249,32 @@ language sql stable as $$
   limit 1
 $$;
 
--- Totales de la carga a bordo (cajas, kg y m³ por suma de cajas).
+-- Totales de la carga a bordo: cajas, kg, m³ y m² de piso que ocupan las cajas NO apilables.
+--  · volumen_m3 = Σ volumen de cada caja. Es una COTA SUPERIOR: no considera huecos, apilado ni
+--    max_apilado; si "cabe una caja más" lo decide el acomodo 3D (src/lib/empaque.ts).
+--  · piso_no_apilable_m2 = Σ largo × ancho de las cajas no apilables. Nada puede ir encima de ellas,
+--    así que sus huellas no se enciman en planta y deben caber en el piso (cota segura).
+--  · Un traspaso EN TRÁNSITO sin líneas (creado con cantidad y peso declarados) cuenta su carga declarada.
 create or replace function privado.carga_a_bordo(p_espacio uuid, p_unidad uuid)
-returns table (cajas integer, peso_kg numeric, volumen_m3 numeric)
+returns table (cajas integer, peso_kg numeric, volumen_m3 numeric, piso_no_apilable_m2 numeric)
 language sql stable as $$
-  select coalesce(sum(ca.cantidad), 0)::int,
-         coalesce(sum(coalesce(ca.peso_kg, ca.cantidad * pd.peso_kg, 0)), 0),
-         coalesce(sum(ca.cantidad * pd.largo_cm * pd.ancho_cm * pd.alto_cm / 1000000.0), 0)
-  from public.cargas ca
-  left join public.productos pd on pd.id = ca.producto_id and pd.espacio_id = p_espacio
-  left join public.traspasos tr on tr.id = ca.traspaso_id and tr.espacio_id = p_espacio
-  where ca.espacio_id = p_espacio and ca.unidad_id = p_unidad
-    and (ca.traspaso_id is null or tr.estado <> 'entregado')
+  select coalesce(sum(x.cajas), 0)::int, coalesce(sum(x.peso), 0), coalesce(sum(x.vol), 0), coalesce(sum(x.piso), 0)
+  from (
+    select ca.cantidad as cajas,
+           coalesce(ca.peso_kg, ca.cantidad * pd.peso_kg, 0) as peso,
+           coalesce(ca.cantidad * pd.largo_cm * pd.ancho_cm * pd.alto_cm / 1000000.0, 0) as vol,
+           case when pd.apilable = false then ca.cantidad * pd.largo_cm * pd.ancho_cm / 10000.0 else 0 end as piso
+    from public.cargas ca
+    left join public.productos pd on pd.id = ca.producto_id and pd.espacio_id = p_espacio
+    left join public.traspasos tr on tr.id = ca.traspaso_id and tr.espacio_id = p_espacio
+    where ca.espacio_id = p_espacio and ca.unidad_id = p_unidad
+      and (ca.traspaso_id is null or tr.estado <> 'entregado')
+    union all
+    select tr.cantidad, coalesce(tr.peso_kg, 0), 0, 0
+    from public.traspasos tr
+    where tr.espacio_id = p_espacio and tr.unidad_id = p_unidad and tr.estado = 'en_transito'
+      and not exists (select 1 from public.cargas ca where ca.traspaso_id = tr.id and ca.espacio_id = p_espacio)
+  ) x
 $$;
 
 -- ¿Cabe una caja en la caja de carga del modelo? (se permite girarla 90° sobre el piso)
@@ -259,16 +287,126 @@ language sql stable as $$
     from public.modelos_vehiculo mo where mo.id = p_modelo), true)
 $$;
 
--- Cantidad y peso del traspaso = suma de sus líneas de carga (si tiene alguna).
+-- Cantidad, peso y mercancía del traspaso = sus líneas de carga (si tiene alguna).
+-- Las líneas REEMPLAZAN lo declarado al crear el traspaso (crear_traspaso de la base): desde la primera
+-- línea, el traspaso es exactamente lo que va en sus líneas, y por eso no puede quedarse sin líneas.
 create or replace function privado.totalizar_traspaso(p_traspaso uuid) returns void
 language sql as $$
-  update public.traspasos tr set cantidad = s.cajas, peso_kg = s.peso
+  update public.traspasos tr set cantidad = s.cajas, peso_kg = s.peso,
+         mercancia = coalesce(nullif(trim(s.mercancia), ''), tr.mercancia)
   from (
-    select sum(ca.cantidad)::int as cajas, trim_scale(round(sum(coalesce(ca.peso_kg, 0)), 3)) as peso
+    select sum(ca.cantidad)::int as cajas, trim_scale(round(sum(coalesce(ca.peso_kg, 0)), 3)) as peso,
+           left(string_agg(distinct ca.descripcion, ', ' order by ca.descripcion), 300) as mercancia
     from public.cargas ca join public.traspasos t2 on t2.id = ca.traspaso_id and t2.espacio_id = ca.espacio_id
     where ca.traspaso_id = p_traspaso) s
   where tr.id = p_traspaso and s.cajas > 0
 $$;
+
+-- Liga al traspaso PROGRAMADO las líneas sueltas (sin traspaso) de su unidad que salieron de su mismo
+-- origen (según el registro; sin registro, del CEDIS) y lo totaliza. Devuelve cuántas líneas ligó.
+create or replace function privado.ligar_sueltas(p_traspaso uuid) returns integer
+language plpgsql as $$
+declare
+  v_t public.traspasos;
+  v_n integer;
+begin
+  select * into v_t from public.traspasos tr where tr.id = p_traspaso;
+  if not found or v_t.estado <> 'programado' or v_t.unidad_id is null then
+    return 0;
+  end if;
+  update public.cargas ca set traspaso_id = v_t.id
+   where ca.espacio_id = v_t.espacio_id and ca.unidad_id = v_t.unidad_id and ca.traspaso_id is null
+     and coalesce(
+       (select mv.sucursal_id from public.movimientos_inventario mv
+         where mv.espacio_id = v_t.espacio_id and mv.carga_id = ca.id and mv.tipo = 'carga'
+         order by mv.n desc limit 1),
+       privado.cedis(v_t.espacio_id)) = v_t.origen_id;
+  get diagnostics v_n = row_count;
+  if v_n > 0 then
+    perform privado.totalizar_traspaso(v_t.id);
+  end if;
+  return v_n;
+end $$;
+
+-- Al crear un traspaso programado (o asignarle unidad), se lleva las cajas que ya estaban a bordo.
+create or replace function privado.traspaso_liga_sueltas() returns trigger
+language plpgsql as $$
+begin
+  -- Mismo orden de bloqueo que agregar_carga: traspaso → unidad → líneas.
+  perform 1 from public.unidades un where un.id = new.unidad_id and un.espacio_id = new.espacio_id for update;
+  perform privado.ligar_sueltas(new.id);
+  return null;
+end $$;
+
+create trigger traspasos_ligan_sueltas
+  after insert or update of unidad_id, estado on public.traspasos
+  for each row when (new.estado = 'programado' and new.unidad_id is not null)
+  execute function privado.traspaso_liga_sueltas();
+
+-- Una unidad no sale con cajas sueltas: viajarían sin folio y nunca se recibirían en destino.
+create or replace function privado.despacho_sin_sueltas() returns trigger
+language plpgsql as $$
+declare
+  v_n integer;
+  v_codigo text;
+begin
+  select coalesce(sum(ca.cantidad), 0)::int into v_n from public.cargas ca
+   where ca.espacio_id = new.espacio_id and ca.unidad_id = new.unidad_id and ca.traspaso_id is null;
+  if v_n > 0 then
+    select un.codigo into v_codigo from public.unidades un where un.id = new.unidad_id and un.espacio_id = new.espacio_id;
+    raise exception '% lleva % caja(s) cargadas que no son del % (salieron de otra sucursal): bájalas en el plan de carga antes de despachar.',
+      v_codigo, v_n, new.folio using errcode = '22023';
+  end if;
+  return new;
+end $$;
+
+create trigger traspasos_despacho_sin_sueltas
+  before update of estado on public.traspasos
+  for each row when (old.estado = 'programado' and new.estado = 'en_transito' and new.unidad_id is not null)
+  execute function privado.despacho_sin_sueltas();
+
+-- Revisa la carga a bordo contra capacidad, volumen, piso y medidas del modelo. null = todo cabe.
+create or replace function privado.revisar_carga(p_espacio uuid, p_unidad uuid) returns text
+language plpgsql stable as $$
+declare
+  v_u public.unidades;
+  v_m public.modelos_vehiculo;
+  v_ab record;
+  v_sku text;
+begin
+  select * into v_u from public.unidades un where un.id = p_unidad and un.espacio_id = p_espacio;
+  if not found then
+    return null;
+  end if;
+  select * into v_ab from privado.carga_a_bordo(p_espacio, v_u.id);
+  if v_ab.peso_kg > v_u.capacidad_kg then
+    return format('%s quedaría con %s kg de %s kg permitidos', v_u.codigo, privado.num(v_ab.peso_kg), privado.num(v_u.capacidad_kg));
+  end if;
+  select * into v_m from public.modelos_vehiculo mo where mo.id = v_u.modelo_id;
+  if not found then
+    return null;
+  end if;
+  if v_ab.volumen_m3 > v_m.volumen_m3 then
+    return format('no cabría por volumen en %s: %s m³ de %s m³ de la caja de carga', v_u.codigo,
+      privado.num(v_ab.volumen_m3), privado.num(v_m.volumen_m3));
+  end if;
+  if v_ab.piso_no_apilable_m2 > v_m.largo_m * v_m.ancho_m then
+    return format('no cabría por piso en %s: las cajas no apilables ocuparían %s m² de %s m² de piso', v_u.codigo,
+      privado.num(v_ab.piso_no_apilable_m2), privado.num(v_m.largo_m * v_m.ancho_m));
+  end if;
+  select pd.sku into v_sku
+  from public.cargas ca
+  join public.productos pd on pd.id = ca.producto_id and pd.espacio_id = p_espacio
+  left join public.traspasos tr on tr.id = ca.traspaso_id and tr.espacio_id = p_espacio
+  where ca.espacio_id = p_espacio and ca.unidad_id = v_u.id
+    and (ca.traspaso_id is null or tr.estado <> 'entregado')
+    and not privado.caja_cabe(pd.largo_cm, pd.ancho_cm, pd.alto_cm, v_m.id)
+  order by pd.sku limit 1;
+  if found then
+    return format('las cajas de %s ya no caben en la caja de carga de %s', v_sku, v_u.codigo);
+  end if;
+  return null;
+end $$;
 
 -- Único punto que cambia existencias: bloquea la fila, valida que no quede negativa
 -- y deja el movimiento en el registro con la existencia resultante exacta.
@@ -304,8 +442,11 @@ begin
   update public.existencias ex set existencia = v_nueva, actualizado_en = greatest(ex.actualizado_en, v_cuando)
    where ex.sucursal_id = p_sucursal and ex.producto_id = p_producto and ex.espacio_id = p_espacio;
   insert into public.movimientos_inventario (espacio_id, creado_en, tipo, cantidad, existencia_resultante,
-      sucursal_id, producto_id, unidad_id, traspaso_id, carga_id, nota)
-  values (p_espacio, v_cuando, p_tipo, p_delta, v_nueva, p_sucursal, p_producto, p_unidad, p_traspaso, p_carga, p_nota);
+      sucursal_id, producto_id, unidad_id, traspaso_id, unidad_codigo, folio, carga_id, nota)
+  values (p_espacio, v_cuando, p_tipo, p_delta, v_nueva, p_sucursal, p_producto, p_unidad, p_traspaso,
+      (select un.codigo from public.unidades un where un.id = p_unidad and un.espacio_id = p_espacio),
+      (select tr.folio from public.traspasos tr where tr.id = p_traspaso and tr.espacio_id = p_espacio),
+      p_carga, p_nota);
   return v_nueva;
 end $$;
 
@@ -353,7 +494,9 @@ begin
 
   insert into public.productos (espacio_id, sku, descripcion, presentacion, largo_cm, ancho_cm, alto_cm, peso_kg,
       apilable, max_apilado, color)
-  select p_espacio, coalesce(dc.sku, k.sku), coalesce(dc.descripcion, k.descripcion), coalesce(dc.presentacion, k.presentacion),
+  -- Productos ficticios: la presentación lleva "(demo)" (el cruce con las cargas sembradas es por SKU).
+  select p_espacio, coalesce(dc.sku, k.sku), coalesce(dc.descripcion, k.descripcion),
+         coalesce(dc.presentacion, k.presentacion, 'Caja') || ' (demo)',
          coalesce(k.largo_cm, 40), coalesce(k.ancho_cm, 30), coalesce(k.alto_cm, 25),
          least(coalesce(dc.peso_caja, k.peso_kg, 10), 2000), coalesce(k.apilable, true), coalesce(k.max_apilado, 5),
          coalesce(k.color, '#C9A27A')
@@ -461,13 +604,23 @@ begin
       perform privado.sembrar_inventario(p_espacio);
     end if;
   end if;
-  update public.unidades un set modelo_id = privado.modelo_sugerido(un.tipo, un.capacidad_kg)
-   where un.espacio_id = p_espacio and un.modelo_id is null;
-  insert into public.existencias (espacio_id, sucursal_id, producto_id)
-  select p_espacio, s.id, pd.id
-  from public.sucursales s cross join public.productos pd
-  where s.espacio_id = p_espacio and pd.espacio_id = p_espacio
-  on conflict (sucursal_id, producto_id) do nothing;
+  -- Solo escribe si hace falta (se llama en cada lectura: patio, plan de carga, inventario).
+  if exists (select 1 from public.unidades un
+             where un.espacio_id = p_espacio and un.modelo_id is null
+               and privado.modelo_sugerido(un.tipo, un.capacidad_kg) is not null) then
+    update public.unidades un set modelo_id = privado.modelo_sugerido(un.tipo, un.capacidad_kg)
+     where un.espacio_id = p_espacio and un.modelo_id is null
+       and privado.modelo_sugerido(un.tipo, un.capacidad_kg) is not null;
+  end if;
+  if (select count(*) from public.existencias ex where ex.espacio_id = p_espacio)
+     < (select count(*) from public.sucursales s where s.espacio_id = p_espacio)
+       * (select count(*) from public.productos pd where pd.espacio_id = p_espacio) then
+    insert into public.existencias (espacio_id, sucursal_id, producto_id)
+    select p_espacio, s.id, pd.id
+    from public.sucursales s cross join public.productos pd
+    where s.espacio_id = p_espacio and pd.espacio_id = p_espacio
+    on conflict (sucursal_id, producto_id) do nothing;
+  end if;
 end $$;
 
 -- Envoltura de la siembra base: misma firma, agrega el inventario al final.
@@ -511,13 +664,10 @@ begin
   v_t := privado.traspaso_activo(p_espacio, v_u.id);
   v_origen := coalesce(v_t.origen_id, privado.cedis(p_espacio));
 
-  select coalesce(jsonb_agg(l.j order by l.pallet nulls last, l.sku, l.id), '[]'::jsonb),
-         coalesce(sum(l.cantidad), 0)::int, coalesce(sum(l.peso), 0), coalesce(sum(l.vol), 0)
-    into v_lineas, v_cajas, v_peso, v_vol
+  select coalesce(jsonb_agg(l.j order by l.pallet nulls last, l.sku, l.id), '[]'::jsonb)
+    into v_lineas
   from (
-    select ca.id, ca.pallet, ca.sku, ca.cantidad,
-           coalesce(ca.peso_kg, ca.cantidad * pd.peso_kg, 0) as peso,
-           coalesce(ca.cantidad * pd.largo_cm * pd.ancho_cm * pd.alto_cm / 1000000.0, 0) as vol,
+    select ca.id, ca.pallet, ca.sku,
            jsonb_build_object(
              'id', ca.id, 'producto_id', ca.producto_id, 'sku', ca.sku, 'descripcion', ca.descripcion,
              'presentacion', ca.presentacion, 'cantidad', ca.cantidad,
@@ -532,6 +682,9 @@ begin
     where ca.espacio_id = p_espacio and ca.unidad_id = v_u.id
       and (ca.traspaso_id is null or tr.estado <> 'entregado')) l;
 
+  -- Totales de la misma fuente que patio_flota y las validaciones (volumen = cota superior por suma de cajas).
+  select ab.cajas, ab.peso_kg, ab.volumen_m3 into v_cajas, v_peso, v_vol
+  from privado.carga_a_bordo(p_espacio, v_u.id) ab;
   v_vmax := coalesce(v_m.volumen_m3, 0);
   return jsonb_build_object(
     'unidad', jsonb_build_object(
@@ -577,7 +730,7 @@ language sql stable as $$
           'id', mv.id, 'creado_en', mv.creado_en, 'tipo', mv.tipo, 'cantidad', mv.cantidad,
           'existencia_resultante', mv.existencia_resultante, 'sucursal_id', mv.sucursal_id, 'sucursal', s.nombre,
           'producto_id', mv.producto_id, 'sku', pd.sku, 'descripcion', pd.descripcion,
-          'unidad', un.codigo, 'folio', tr.folio, 'nota', mv.nota) as j
+          'unidad', coalesce(un.codigo, mv.unidad_codigo), 'folio', coalesce(tr.folio, mv.folio), 'nota', mv.nota) as j
         from public.movimientos_inventario mv
         join public.sucursales s on s.id = mv.sucursal_id and s.espacio_id = p_espacio
         join public.productos pd on pd.id = mv.producto_id and pd.espacio_id = p_espacio
@@ -690,6 +843,10 @@ begin
     raise exception 'La carga a bordo de % (% m³) no cabe en la caja de carga del % (% m³). Baja carga antes de cambiar el modelo.',
       v_u.codigo, privado.num(v_ab.volumen_m3), v_m.nombre, privado.num(v_m.volumen_m3) using errcode = '22023';
   end if;
+  if v_ab.piso_no_apilable_m2 > v_m.largo_m * v_m.ancho_m then
+    raise exception 'Las cajas no apilables a bordo de % (% m² de piso) no caben en el piso del % (% m²). Baja carga antes de cambiar el modelo.',
+      v_u.codigo, privado.num(v_ab.piso_no_apilable_m2), v_m.nombre, privado.num(v_m.largo_m * v_m.ancho_m) using errcode = '22023';
+  end if;
   select pd.sku into v_caja
   from public.cargas ca
   join public.productos pd on pd.id = ca.producto_id and pd.espacio_id = p.espacio_id
@@ -703,7 +860,8 @@ begin
       v_caja.sku, v_m.nombre using errcode = '22023';
   end if;
 
-  update public.unidades set modelo_id = v_m.id, tipo = v_m.tipo, capacidad_kg = v_m.capacidad_kg, descripcion = v_m.nombre
+  -- La descripción capturada de la unidad se conserva (la del modelo ya viaja en PlanCarga.modelo).
+  update public.unidades set modelo_id = v_m.id, tipo = v_m.tipo, capacidad_kg = v_m.capacidad_kg
    where id = v_u.id and espacio_id = p.espacio_id;
 
   -- El tipo de unidad cambia la velocidad base: recalcula la llegada estimada de su ruta y traspasos.
@@ -735,6 +893,7 @@ declare
   v_ab record;
   v_peso numeric;
   v_vol numeric;
+  v_piso numeric;
   v_linea uuid;
 begin
   p := privado.requiere_operador();
@@ -768,6 +927,10 @@ begin
   if v_origen is null then
     raise exception 'No hay CEDIS ni traspaso de origen desde el cual cargar %.', v_u.codigo using errcode = '22023';
   end if;
+  -- Cajas sueltas que ya iban a bordo desde el mismo origen pasan a ese traspaso (viajan y se reciben con su folio).
+  if v_t.id is not null then
+    perform privado.ligar_sueltas(v_t.id);
+  end if;
   select s.nombre into v_origen_nombre from public.sucursales s where s.id = v_origen and s.espacio_id = p.espacio_id;
 
   -- Existencia del origen bloqueada hasta el final de la transacción.
@@ -795,10 +958,19 @@ begin
         v_pr.sku, privado.num(v_pr.largo_cm), privado.num(v_pr.ancho_cm), privado.num(v_pr.alto_cm),
         v_u.codigo, privado.num(v_m.largo_m), privado.num(v_m.ancho_m), privado.num(v_m.alto_m) using errcode = '22023';
     end if;
+    -- Volumen por suma de cajas: cota superior (el acomodo 3D decide si de verdad cabe una caja más).
     v_vol := v_ab.volumen_m3 + p_cantidad * v_pr.largo_cm * v_pr.ancho_cm * v_pr.alto_cm / 1000000.0;
     if v_vol > v_m.volumen_m3 then
       raise exception 'No cabe por volumen en %: quedaría con % m³ de % m³ de la caja de carga.',
         v_u.codigo, privado.num(v_vol), privado.num(v_m.volumen_m3) using errcode = '22023';
+    end if;
+    -- Nada va encima de una caja no apilable: todas juntas deben caber en el piso.
+    if not v_pr.apilable then
+      v_piso := v_ab.piso_no_apilable_m2 + p_cantidad * v_pr.largo_cm * v_pr.ancho_cm / 10000.0;
+      if v_piso > v_m.largo_m * v_m.ancho_m then
+        raise exception 'No caben en el piso de %: las cajas no apilables ocuparían % m² de % m² (nada puede ir encima de ellas).',
+          v_u.codigo, privado.num(v_piso), privado.num(v_m.largo_m * v_m.ancho_m) using errcode = '22023';
+      end if;
     end if;
   end if;
 
@@ -948,6 +1120,7 @@ declare
   v_apilable boolean := coalesce(p_apilable, true);
   v_max integer;
   v_x record;
+  v_msg text;
 begin
   p := privado.requiere_operador();
   perform privado.asegurar_inventario(p.espacio_id);
@@ -975,6 +1148,20 @@ begin
     select p.espacio_id, s.id, v_id from public.sucursales s where s.espacio_id = p.espacio_id
     on conflict (sucursal_id, producto_id) do nothing;
   else
+    -- Orden de bloqueo igual que agregar_carga / quitar_carga: traspasos → unidades → líneas
+    -- (evita interbloqueos con quien esté subiendo o bajando cajas de este producto).
+    perform 1 from public.traspasos tr
+     where tr.espacio_id = p.espacio_id and tr.estado <> 'entregado'
+       and (tr.unidad_id in (select ca.unidad_id from public.cargas ca
+                              where ca.espacio_id = p.espacio_id and ca.producto_id = p_id)
+            or exists (select 1 from public.cargas ca
+                       where ca.traspaso_id = tr.id and ca.espacio_id = p.espacio_id and ca.producto_id = p_id))
+     order by tr.id for update;
+    perform 1 from public.unidades un
+     where un.espacio_id = p.espacio_id
+       and un.id in (select ca.unidad_id from public.cargas ca where ca.espacio_id = p.espacio_id and ca.producto_id = p_id)
+     order by un.id for update;
+
     update public.productos set sku = v_sku, descripcion = v_desc, presentacion = v_pres, largo_cm = p_largo_cm,
         ancho_cm = p_ancho_cm, alto_cm = p_alto_cm, peso_kg = p_peso_kg, apilable = v_apilable, max_apilado = v_max,
         color = v_color
@@ -983,17 +1170,37 @@ begin
     if v_id is null then
       raise exception 'Producto no encontrado.' using errcode = 'P0002';
     end if;
-    -- Las líneas aún no despachadas reflejan los datos nuevos (el peso de lo que va en ruta no cambia).
+    -- Las líneas aún no despachadas reflejan los datos nuevos. Lo que va en ruta no cambia: ni las líneas de un
+    -- traspaso ya despachado o entregado, ni nada a bordo de una unidad que tiene un traspaso en tránsito.
     update public.cargas ca set sku = v_sku, descripcion = v_desc, presentacion = v_pres, peso_kg = ca.cantidad * p_peso_kg
      where ca.espacio_id = p.espacio_id and ca.producto_id = v_id
        and (ca.traspaso_id is null or exists (
          select 1 from public.traspasos tr
-         where tr.id = ca.traspaso_id and tr.espacio_id = p.espacio_id and tr.estado = 'programado'));
+         where tr.id = ca.traspaso_id and tr.espacio_id = p.espacio_id and tr.estado = 'programado'))
+       and not exists (
+         select 1 from public.traspasos tr
+         where tr.espacio_id = p.espacio_id and tr.unidad_id = ca.unidad_id and tr.estado = 'en_transito');
     for v_x in select tr.id from public.traspasos tr
                 where tr.espacio_id = p.espacio_id and tr.estado = 'programado'
                   and exists (select 1 from public.cargas ca
                               where ca.traspaso_id = tr.id and ca.espacio_id = p.espacio_id and ca.producto_id = v_id) loop
       perform privado.totalizar_traspaso(v_x.id);
+    end loop;
+    -- Las unidades en patio que llevan este producto deben seguir dentro de su capacidad, volumen, piso y medidas.
+    for v_x in select un.id from public.unidades un
+                where un.espacio_id = p.espacio_id
+                  and exists (select 1 from public.cargas ca
+                              left join public.traspasos tr on tr.id = ca.traspaso_id and tr.espacio_id = p.espacio_id
+                              where ca.espacio_id = p.espacio_id and ca.unidad_id = un.id and ca.producto_id = v_id
+                                and (ca.traspaso_id is null or tr.estado = 'programado'))
+                  and not exists (select 1 from public.traspasos tr
+                                  where tr.espacio_id = p.espacio_id and tr.unidad_id = un.id and tr.estado = 'en_transito')
+                order by un.codigo loop
+      v_msg := privado.revisar_carga(p.espacio_id, v_x.id);
+      if v_msg is not null then
+        raise exception 'No se guardó %: con sus datos nuevos, %. Baja esas cajas o elige otro modelo primero.', v_sku, v_msg
+          using errcode = '22023';
+      end if;
     end loop;
   end if;
   return privado.inventario_json(p.espacio_id);

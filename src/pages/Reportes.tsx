@@ -216,7 +216,8 @@ function ReporteGeneral() {
     setErrorChofer(null)
     try {
       await cambiarRol('chofer', choferDemo.id)
-      navigate('/chofer')
+      // Abre directo el detalle del folio demo para confirmar sin pasos extra.
+      navigate(`/chofer?folio=${encodeURIComponent(FOLIO_DEMO)}`)
     } catch (e) {
       setErrorChofer(e instanceof Error ? e.message : String(e))
       setProbando(false)
@@ -672,7 +673,7 @@ function AvisoDemo({
   if (difiere) {
     if (kpis.programados !== 2)
       motivos.push(
-        `Hoy hay ${fmtNum(kpis.programados)} traspasos en lugar de los 2 de la población de prueba original (se crearon o movieron otros en la demo).`,
+        `Hoy hay ${fmtNum(kpis.programados)} traspasos en lugar de los 2 de la población de prueba original (se crearon o movieron otros en la demo, o tu espacio demo se creó otro día). Para volver al caso de prueba de hoy usa «Reiniciar demo» en el menú.`,
       )
     if (kpis.demoradas > 0) motivos.push('Hay entregas confirmadas después del compromiso (demoradas), por eso el % puntual baja.')
     if (!motivos.length)

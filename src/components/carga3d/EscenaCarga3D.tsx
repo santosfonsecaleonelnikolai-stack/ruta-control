@@ -11,8 +11,8 @@ import { Html, Line, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Boxes, ChevronsDown, ChevronsUp, CircleCheck, CircleX,
-  Columns3, DoorOpen, Eye, EyeOff, Footprints, Keyboard, MonitorX, Package, Palette, PanelTop, Rotate3d, RotateCcw,
-  RotateCw, Ruler, ScanEye, Weight,
+  Columns3, Crosshair, DoorOpen, Eye, EyeOff, Footprints, Keyboard, Layers, MonitorX, Package, Palette, PanelTop, Rotate3d,
+  RotateCcw, RotateCw, Ruler, ScanEye, Truck, Weight,
 } from 'lucide-react'
 import type { ModeloVehiculo } from '../../lib/api'
 import type { CajaColocada, ItemEmpaque, PruebaCaja, ResultadoEmpaque } from '../../lib/empaque'
@@ -95,6 +95,24 @@ const CONFIG = {
   luces: { ambiente: 0.7, hemisferio: 0.45, direccional: 1.1, posicionDireccional: [6, 9, 5] as [number, number, number] },
   rejilla: { paso: 0.5, opacidad: 0.55 },
   medidas: { separacion: 0.14, grosor: 1.5, grosorLibre: 2.5 },
+  /** mapa de calor por peso: escala ABSOLUTA de 0 kg a max(caja más pesada, refKg) */
+  calor: { refKg: 25, empateKg: 0.05 },
+  /** «Peso en 3D»: centro de gravedad y peso por tramo (barras en el suelo junto al vehículo) */
+  peso3D: {
+    cgColor: '#C41230',
+    cgRadio: 0.07, // m
+    cgLinea: '#C41230',
+    cgGrosorLinea: 0.012, // radio (m) de la línea vertical al piso
+    cgAnillo: 0.16, // radio del anillo en el piso de carga (m)
+    tramoColorMin: '#FFFFFF',
+    tramoColorMax: '#C41230',
+    tramoAncho: 0.45, // m (sobre z)
+    tramoSeparacionLateral: 0.55, // m desde la pared derecha (lado +z)
+    tramoHueco: 0.03, // m entre tramos
+    tramoAltoMin: 0.015, // m (tramo vacío)
+    tramoAltoMax: 0.6, // m (tramo más cargado)
+    tramoContorno: '#525252',
+  },
   tip: { altura: 0.04 },
   leyendaMax: 8,
   sueloTam: 240, // lado del plano de suelo (m)
@@ -118,9 +136,13 @@ export interface EscenaCarga3DProps {
   pruebaItem?: ItemEmpaque | null
   /** (opcional) aviso cuando el usuario cambia el color desde la escena */
   onColorPorChange?: (v: 'producto' | 'peso') => void
+  /** (opcional) capacidad (kg) con la que se armó el contenedor del empaque. Si falta se deduce de
+   *  empaque.peso_kg / pct_peso y, al final, de modelo.capacidad_kg. */
+  capacidadKg?: number
 }
 
 type Modo = 'orbitar' | 'recorrer'
+type Vehiculo = 'completo' | 'transparente' | 'caja'
 type IdVista = 'inicial' | 'trasera' | 'lateral' | 'superior'
 type Accion = 'adelante' | 'atras' | 'izq' | 'der' | 'girarIzq' | 'girarDer' | 'subir' | 'bajar'
 type CmdOrbita = { tipo: 'girar'; az: number; pol: number } | { tipo: 'zoom'; f: number }
@@ -233,6 +255,38 @@ function chocaConCajas(x: number, y: number, z: number, r: number, cajas: Caja3D
   return false
 }
 
+/** Cuánto se mete el volumen de la cámara en las cajas (suma de la menor penetración por caja). 0 = libre. */
+function penetracion(x: number, y: number, z: number, r: number, cajas: Caja3D[]): number {
+  const rv = CONFIG.recorrer.radioVertical
+  let total = 0
+  for (const k of cajas) {
+    const px = k.s[0] / 2 + r - Math.abs(x - k.p[0])
+    const py = k.s[1] / 2 + rv - Math.abs(y - k.p[1])
+    const pz = k.s[2] / 2 + r - Math.abs(z - k.p[2])
+    if (px > 0 && py > 0 && pz > 0) total += Math.min(px, py, pz)
+  }
+  return total
+}
+
+/** Punto libre más cercano (misma altura de vista) dentro de los límites; si no hay, afuera junto a las puertas. */
+function puntoLibreCercano(
+  e: { x: number; y: number; z: number },
+  cajas: Caja3D[],
+  r: number,
+  lim: { xMin: number; xMax: number; zMin: number; zMax: number },
+  L: number,
+): { x: number; y: number; z: number } {
+  if (!chocaConCajas(e.x, e.y, e.z, r, cajas)) return e
+  const paso = 0.1
+  const cand: { x: number; z: number; d: number }[] = []
+  for (let x = lim.xMin; x <= lim.xMax + 1e-6; x += paso) {
+    for (let z = lim.zMin; z <= lim.zMax + 1e-6; z += paso) cand.push({ x, z, d: (x - e.x) ** 2 + (z - e.z) ** 2 })
+  }
+  cand.sort((a, b) => a.d - b.d)
+  for (const c of cand) if (!chocaConCajas(c.x, e.y, c.z, r, cajas)) return { x: c.x, y: e.y, z: c.z }
+  return { x: Math.min(L + 0.35, lim.xMax), y: e.y, z: 0 }
+}
+
 /** Distancia libre al frente (horizontal) hasta una caja o pared. */
 function libreAlFrente(e: EstadoCaminante, cajas: Caja3D[], L: number, W: number): { d: number; que: string } {
   const fx = -Math.sin(e.yaw)
@@ -273,7 +327,11 @@ function libreAlFrente(e: EstadoCaminante, cajas: Caja3D[], L: number, W: number
   return { d: best, que }
 }
 
-class LimiteError extends Component<{ children: ReactNode; fallback: ReactNode }, { fallo: boolean }> {
+/** Límite de error que se reinicia solo cuando cambia `resetKey` (otra unidad, modelo o empaque) o con «Reintentar». */
+class LimiteError extends Component<
+  { children: ReactNode; fallback: ReactNode | ((reintentar: () => void) => ReactNode); resetKey?: string },
+  { fallo: boolean }
+> {
   state = { fallo: false }
   static getDerivedStateFromError() {
     return { fallo: true }
@@ -281,8 +339,14 @@ class LimiteError extends Component<{ children: ReactNode; fallback: ReactNode }
   componentDidCatch(e: Error, info: ErrorInfo) {
     console.error('[EscenaCarga3D]', e, info.componentStack)
   }
+  componentDidUpdate(prev: { resetKey?: string }) {
+    if (this.state.fallo && prev.resetKey !== this.props.resetKey) this.setState({ fallo: false })
+  }
+  reintentar = () => this.setState({ fallo: false })
   render() {
-    return this.state.fallo ? this.props.fallback : this.props.children
+    if (!this.state.fallo) return this.props.children
+    const f = this.props.fallback
+    return typeof f === 'function' ? f(this.reintentar) : f
   }
 }
 
@@ -418,8 +482,22 @@ function Etiqueta(props: ComponentProps<typeof Html>) {
   return montado ? <Html {...props} /> : null
 }
 
-function Fantasma({ prueba, item, L, W }: { prueba: PruebaCaja; item?: ItemEmpaque | null; L: number; W: number }) {
-  if (prueba.cabe && prueba.caja) {
+function Fantasma({
+  prueba, item, L, W, A, libreLargo, pesoLibre,
+}: {
+  prueba: PruebaCaja
+  item?: ItemEmpaque | null
+  L: number
+  W: number
+  A: number
+  /** largo libre en todo el ancho, de la última caja a las puertas (m) */
+  libreLargo: number
+  /** kg que aún aguanta la unidad (capacidad − total a bordo) */
+  pesoLibre: number
+}) {
+  if (prueba.cabe) {
+    // «cabe» sin posición: el aviso de estado ya lo dice; no se dibuja un fantasma rojo contradictorio
+    if (!prueba.caja) return null
     const k = aCaja3D(prueba.caja, -1, W)
     return (
       <group>
@@ -443,7 +521,12 @@ function Fantasma({ prueba, item, L, W }: { prueba: PruebaCaja; item?: ItemEmpaq
   const s: [number, number, number] = [lcm / 100, hcm / 100, acm / 100]
   const p: [number, number, number] = [L + s[0] / 2 + CONFIG.fantasma.holguraBoca, s[1] / 2, 0]
   const texto = prueba.motivo === 'peso' ? 'No cabe: peso' : prueba.motivo === 'espacio' ? 'No cabe: espacio' : 'No cabe'
-  void W
+  const medidasCaja = `Caja ${fmtCm(lcm)} × ${fmtCm(acm)} × ${fmtCm(hcm)} cm (largo × ancho × alto)`
+  const pesoCaja = item?.peso_kg ?? prueba.caja?.peso_kg
+  const detalle =
+    prueba.motivo === 'peso'
+      ? `${pesoCaja != null ? `pesa ${fmtKg(Math.round(pesoCaja * 10) / 10)} · ` : ''}quedan ${fmtKg(Math.max(0, Math.round(pesoLibre * 10) / 10))} libres`
+      : `${medidasCaja} · alto interior ${fmtM(A)} · libre en todo el ancho hasta las puertas: ${fmtM(Math.max(0, libreLargo))}`
   return (
     <group>
       <mesh geometry={GEO_CAJA} position={p} scale={s} renderOrder={2} raycast={() => null}>
@@ -451,9 +534,12 @@ function Fantasma({ prueba, item, L, W }: { prueba: PruebaCaja; item?: ItemEmpaq
       </mesh>
       <Contorno p={p} s={s} color={CONFIG.colores.contornoNoCabe} crecer={0.004} />
       <Etiqueta position={[p[0], p[1] + s[1] / 2 + CONFIG.tip.altura, p[2]]} zIndexRange={[24, 0]} style={{ pointerEvents: 'none' }}>
-        <div className="ec3-etq ec3-etq--nocabe">
+        <div className="ec3-etq ec3-etq--nocabe ec3-etq--detalle">
           <CircleX size={15} aria-hidden />
-          <span>{texto}</span>
+          <span>
+            <span className="ec3-etq-tit">{texto}</span>
+            <span className="ec3-etq-sub">{detalle}</span>
+          </span>
         </div>
       </Etiqueta>
     </group>
@@ -496,7 +582,9 @@ function CajaInterior({ L, W, A, paredesInteriores }: { L: number; W: number; A:
   )
 }
 
-function Medidas({ L, W, A, maxX, soloLibre = false }: { L: number; W: number; A: number; maxX: number; soloLibre?: boolean }) {
+function Medidas({
+  L, W, A, maxX, volLibreM3, pctLibre, soloLibre = false,
+}: { L: number; W: number; A: number; maxX: number; volLibreM3: number; pctLibre: number; soloLibre?: boolean }) {
   const s = CONFIG.medidas.separacion
   const libre = Math.max(0, L - maxX)
   const c = CONFIG.colores.medidas
@@ -528,13 +616,78 @@ function Medidas({ L, W, A, maxX, soloLibre = false }: { L: number; W: number; A
             gapSize={0.05}
           />
           <Etiqueta position={[(maxX + L) / 2, 0.14, 0]} center zIndexRange={[21, 0]} style={{ pointerEvents: 'none' }}>
-            <div className="ec3-medida ec3-medida--libre">Espacio libre al fondo: {fmtM(libre)}</div>
+            <div className="ec3-medida ec3-medida--libre">Libre en todo el ancho, de la última caja a las puertas: {fmtM(libre)}</div>
           </Etiqueta>
         </>
       ) : (
         <Etiqueta position={[L, A + 0.08, 0]} center zIndexRange={[21, 0]} style={{ pointerEvents: 'none' }}>
-          <div className="ec3-medida ec3-medida--libre">Espacio libre al fondo: 0 m (caja llena hasta las puertas)</div>
+          <div className="ec3-medida ec3-medida--libre">
+            Hay cajas junto a las puertas · volumen libre: {fmtNum(Math.round(volLibreM3 * 100) / 100)} m³ ({fmtPct(pctLibre)})
+          </div>
         </Etiqueta>
+      )}
+    </group>
+  )
+}
+
+/** Peso en 3D: centro de gravedad (visible a través de las cajas) y barras de peso por tramo junto al vehículo. */
+function Peso3D({
+  cg, distribucion, L, W, piso,
+}: { cg: ResultadoEmpaque['centro_gravedad']; distribucion: number[]; L: number; W: number; piso: number }) {
+  const P = CONFIG.peso3D
+  const n = distribucion.length
+  const maxKg = n ? Math.max(...distribucion, 0) : 0
+  const z0 = W / 2 + P.tramoSeparacionLateral + P.tramoAncho / 2
+  const paso = n ? L / n : 0
+  const cgP: [number, number, number] | null = cg ? [cg.x / 100, cg.y / 100, cg.z / 100 - W / 2] : null
+  return (
+    <group>
+      {cgP && (
+        <group>
+          <mesh position={cgP} renderOrder={10} raycast={() => null}>
+            <sphereGeometry args={[P.cgRadio, 20, 14]} />
+            <meshBasicMaterial color={P.cgColor} depthTest={false} transparent opacity={0.95} />
+          </mesh>
+          {cgP[1] > 0.01 && (
+            <mesh position={[cgP[0], cgP[1] / 2, cgP[2]]} renderOrder={10} raycast={() => null}>
+              <cylinderGeometry args={[P.cgGrosorLinea, P.cgGrosorLinea, cgP[1], 8]} />
+              <meshBasicMaterial color={P.cgLinea} depthTest={false} transparent opacity={0.9} />
+            </mesh>
+          )}
+          <mesh position={[cgP[0], 0.008, cgP[2]]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={10} raycast={() => null}>
+            <ringGeometry args={[P.cgAnillo * 0.7, P.cgAnillo, 32]} />
+            <meshBasicMaterial color={P.cgColor} depthTest={false} transparent opacity={0.9} side={THREE.DoubleSide} />
+          </mesh>
+          <Etiqueta position={[cgP[0], cgP[1] + P.cgRadio + 0.04, cgP[2]]} zIndexRange={[23, 0]} style={{ pointerEvents: 'none' }}>
+            <div className="ec3-etq ec3-etq--cg">
+              <Crosshair size={14} aria-hidden />
+              <span>Centro de gravedad</span>
+            </div>
+          </Etiqueta>
+        </group>
+      )}
+      {n > 0 && (
+        <group>
+          {distribucion.map((kg, k) => {
+            const t = maxKg > 0 ? kg / maxKg : 0
+            const h = P.tramoAltoMin + t * (P.tramoAltoMax - P.tramoAltoMin)
+            const p: [number, number, number] = [(k + 0.5) * paso, -piso + h / 2, z0]
+            const s: [number, number, number] = [Math.max(paso - P.tramoHueco, 0.01), h, P.tramoAncho]
+            return (
+              <group key={k}>
+                <mesh geometry={GEO_CAJA} position={p} scale={s} raycast={() => null}>
+                  <meshStandardMaterial color={mezclarHex(P.tramoColorMin, P.tramoColorMax, t)} roughness={0.8} />
+                </mesh>
+                <Contorno p={p} s={s} color={P.tramoContorno} crecer={0.002} />
+              </group>
+            )
+          })}
+          <Etiqueta position={[L / 2, -piso + P.tramoAltoMax + 0.12, z0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+            <div className="ec3-medida">
+              <Weight size={12} aria-hidden /> Peso por tramo, del frente a las puertas · máx. {fmtKg(Math.round(maxKg * 10) / 10)}
+            </div>
+          </Etiqueta>
+        </group>
       )}
     </group>
   )
@@ -618,7 +771,7 @@ function Caminante({
       xMin: r, xMax: L + R.salidaPuertas, zMin: -W / 2 + r, zMax: W / 2 - r,
       yMin: Math.min(R.alturaOjoMin, yMax), yMax,
     }
-  }, [L, W, A, r, R.salidaPuertas, R.alturaOjoMin])
+  }, [L, W, A, r, R.salidaPuertas, R.alturaOjoMin, R.radioVertical])
   const ultimaLectura = useRef('')
   const enMovimiento = useRef(false)
 
@@ -644,6 +797,20 @@ function Caminante({
       camera.updateProjectionMatrix()
     }
   }, [reinicio]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cambió la carga mientras se recorre: si la vista quedó dentro de una caja, se mueve al punto libre más cercano.
+  const cajasMontadas = useRef(cajas)
+  useEffect(() => {
+    if (cajasMontadas.current === cajas) return
+    cajasMontadas.current = cajas
+    const e = estRef.current
+    const libre = puntoLibreCercano({ x: clamp(e.x, lim.xMin, lim.xMax), y: clamp(e.y, lim.yMin, lim.yMax), z: clamp(e.z, lim.zMin, lim.zMax) }, cajas, r, lim, L)
+    e.x = libre.x
+    e.y = libre.y
+    e.z = libre.z
+    ultimaLectura.current = ''
+    invalidate()
+  }, [cajas, lim, r, L, estRef])
 
   useFrame((_, delta) => {
     const e = estRef.current
@@ -680,18 +847,25 @@ function Caminante({
     const rz = -Math.sin(e.yaw)
     const dx = fx * avance + rx * lateral
     const dz = fz * avance + rz * lateral
-    const atorado = chocaConCajas(e.x, e.y, e.z, r, cajas)
+    // Si quedó dentro de una caja (p. ej. cambió la carga), sólo se aceptan movimientos que reduzcan la penetración
+    // o lleguen a un punto libre: así no se atraviesan cajas en cadena.
+    const permitido = (x: number, y: number, z: number) => {
+      const pen0 = penetracion(e.x, e.y, e.z, r, cajas)
+      if (pen0 <= 0) return !chocaConCajas(x, y, z, r, cajas)
+      const pen1 = penetracion(x, y, z, r, cajas)
+      return pen1 < pen0 - 1e-6
+    }
     if (dx) {
       const nx = clamp(e.x + dx, lim.xMin, lim.xMax)
-      if (atorado || !chocaConCajas(nx, e.y, e.z, r, cajas)) e.x = nx
+      if (permitido(nx, e.y, e.z)) e.x = nx
     }
     if (dz) {
       const nz = clamp(e.z + dz, lim.zMin, lim.zMax)
-      if (atorado || !chocaConCajas(e.x, e.y, nz, r, cajas)) e.z = nz
+      if (permitido(e.x, e.y, nz)) e.z = nz
     }
     if (vert) {
       const ny = clamp(e.y + vert, lim.yMin, lim.yMax)
-      if (atorado || !chocaConCajas(e.x, ny, e.z, r, cajas)) e.y = ny
+      if (permitido(e.x, ny, e.z)) e.y = ny
     }
     // clamp por si cambió el modelo
     e.x = clamp(e.x, lim.xMin, lim.xMax)
@@ -733,8 +907,13 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   const idTitulo = useId()
 
   const [modo, setModo] = useState<Modo>('orbitar')
-  const [paredes, setParedes] = useState<'transparentes' | 'ocultas'>('transparentes')
+  const [vehiculo, setVehiculo] = useState<Vehiculo>('transparente')
   const [medidas, setMedidas] = useState(true)
+  const [peso3D, setPeso3D] = useState(true)
+  const [intento, setIntento] = useState(0)
+  const [contextoPerdido, setContextoPerdido] = useState(false)
+  const quitarEscuchasRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => quitarEscuchasRef.current?.(), [])
   const [colorPor, setColorPor] = useState<'producto' | 'peso'>(props.colorPor ?? 'producto')
   const [colorPorPrev, setColorPorPrev] = useState(props.colorPor)
   if (props.colorPor !== colorPorPrev) {
@@ -755,6 +934,26 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   const arrastreRef = useRef({ activo: false, x: 0, y: 0, movido: 0, id: -1 })
 
   const cajas = useMemo(() => empaque.colocadas.map((c, i) => aCaja3D(c, i, W)), [empaque.colocadas, W])
+
+  // Cambió la lista de cajas (vista previa, carga subida/quitada, otro modelo): la selección sigue a la MISMA caja
+  // (por su key) o se limpia; el hover se limpia (la instancedMesh se vuelve a montar sin disparar onPointerOut).
+  const [cajasPrev, setCajasPrev] = useState(cajas)
+  if (cajas !== cajasPrev) {
+    setCajasPrev(cajas)
+    const key = sel != null ? cajasPrev[sel]?.c.key : undefined
+    const idx = key != null ? cajas.findIndex((k) => k.c.key === key) : -1
+    setSel(idx >= 0 ? idx : null)
+    setHover(null)
+  }
+
+  // Cambiaron las medidas (otro modelo con la escena montada): volver a encuadrar la cámara.
+  const dims = `${L}|${W}|${A}`
+  const [dimsPrev, setDimsPrev] = useState(dims)
+  if (dims !== dimsPrev) {
+    setDimsPrev(dims)
+    setVista((v) => ({ id: 'inicial', n: v.n + 1 }))
+    if (modo === 'recorrer') setReinicio((r) => r + 1)
+  }
   const rangoPeso = useMemo<[number, number]>(() => {
     if (!cajas.length) return [0, 0]
     let mn = Infinity
@@ -767,13 +966,14 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
     for (const k of cajas) if (!m.has(k.c.sku)) m.set(k.c.sku, colorProducto(k.c.color, k.c.sku))
     return m
   }, [cajas])
+  // Escala ABSOLUTA de 0 kg a max(caja más pesada, CONFIG.calor.refKg): dos cajas de 10 y 11 kg se ven casi iguales.
+  const topeCalor = Math.max(rangoPeso[1], CONFIG.calor.refKg)
   const colores = useMemo(() => {
     if (colorPor === 'peso') {
-      const [mn, mx] = rangoPeso
-      return cajas.map((k) => mezclarHex(CONFIG.colores.calorMin, CONFIG.colores.calorMax, mx > mn ? (k.c.peso_kg - mn) / (mx - mn) : 0.5))
+      return cajas.map((k) => mezclarHex(CONFIG.colores.calorMin, CONFIG.colores.calorMax, topeCalor > 0 ? k.c.peso_kg / topeCalor : 0))
     }
     return cajas.map((k) => colorSku.get(k.c.sku) ?? CONFIG.colores.paleta[0])
-  }, [cajas, colorPor, rangoPeso, colorSku])
+  }, [cajas, colorPor, topeCalor, colorSku])
   const leyenda = useMemo(() => {
     const m = new Map<string, number>()
     for (const k of cajas) m.set(k.c.sku, (m.get(k.c.sku) ?? 0) + 1)
@@ -781,7 +981,37 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   }, [cajas, colorSku])
   const maxX = useMemo(() => cajas.reduce((s, k) => Math.max(s, k.p[0] + k.s[0] / 2), 0), [cajas])
   const sinLugar = empaque.no_colocadas.reduce((s, n) => s + n.cantidad, 0)
-  const capacidad = Number(modelo.capacidad_kg) || 0
+  // Misma capacidad con la que el motor calculó pct_peso / excede_peso (la del contenedor), no la del modelo de referencia.
+  const capacidad = useMemo(() => {
+    const p = Number(props.capacidadKg)
+    if (Number.isFinite(p) && p > 0) return p
+    const delModelo = Number(modelo.capacidad_kg) || 0
+    const peso = Number(empaque.peso_kg)
+    const pct = Number(empaque.pct_peso)
+    if (peso > 0 && pct > 0) {
+      // pct_peso viene redondeado a 2 decimales: si la del modelo explica ese porcentaje, es la misma capacidad
+      if (delModelo > 0 && Math.abs((peso / delModelo) * 100 - pct) <= 0.006) return delModelo
+      return Math.round(peso / (pct / 100))
+    }
+    return delModelo
+  }, [props.capacidadKg, empaque.peso_kg, empaque.pct_peso, modelo.capacidad_kg])
+  const pesoAcomodado = useMemo(() => cajas.reduce((s, k) => s + (Number(k.c.peso_kg) || 0), 0), [cajas])
+  const pesoTotal = Number(empaque.peso_kg) || 0
+  const hayNoAcomodado = sinLugar > 0 || Math.abs(pesoTotal - pesoAcomodado) > 0.05
+  const pctDe = (v: number) => (capacidad > 0 ? (v / capacidad) * 100 : 0)
+  const volMax = L * W * A
+  const volOcupado = Number(empaque.volumen_m3) || 0
+  const pctLibreVol = Math.max(0, 100 - (Number(empaque.pct_volumen) || 0))
+  const volLibre = Math.max(0, volMax - volOcupado)
+  const cg = empaque.centro_gravedad
+  const textoCg = cg
+    ? (() => {
+        const lat = cg.z / 100 - W / 2
+        const lado = Math.abs(lat) < 0.02 ? 'centrado a lo ancho' : `${fmtM(Math.abs(lat))} hacia la ${lat < 0 ? 'izquierda' : 'derecha'}`
+        return `a ${fmtM(cg.x / 100)} de la pared frontal (${fmtPct((cg.x / 100 / L) * 100)} del largo), ${fmtM(cg.y / 100)} sobre el piso, ${lado}`
+      })()
+    : null
+  const resetKey = `${modelo.id}|${dims}|${empaque.colocadas.length}`
 
   const idxTip = hover ?? sel
   const cajaTip = idxTip != null ? cajas[idxTip] ?? null : null
@@ -790,7 +1020,7 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   const camaraInicial = useMemo(() => posicionVista('inicial', L, W, A).toArray() as [number, number, number], [L, W, A])
 
   // Re-dibuja (frameloop demand) al cambiar cosas fuera de props de three
-  useEffect(() => { invalidate() }, [paredes, medidas, colorPor, prueba, empaque, hover, sel, modo])
+  useEffect(() => { invalidate() }, [vehiculo, medidas, peso3D, colorPor, prueba, empaque, hover, sel, modo])
 
   const textoPrueba = prueba
     ? prueba.cabe
@@ -803,6 +1033,8 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
     : ''
 
   function cambiarModo(m: Modo) {
+    // ya en ese modo: no se pierde el encuadre ni la posición del recorrido
+    if (m === modo) return
     teclasRef.current.clear()
     pasosRef.current = []
     if (m === 'orbitar') {
@@ -816,7 +1048,13 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   }
   function irVista(id: IdVista | 'interior') {
     if (id === 'interior') {
-      cambiarModo('recorrer')
+      // «Interior» es una vista: si ya se recorre, regresa a propósito al punto de entrada
+      if (modo === 'recorrer') {
+        teclasRef.current.clear()
+        pasosRef.current = []
+        setReinicio((n) => n + 1)
+        invalidate()
+      } else cambiarModo('recorrer')
       escenarioRef.current?.focus({ preventScroll: true })
       return
     }
@@ -882,12 +1120,23 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   function onPointerMove(e: RPointerEvent<HTMLDivElement>) {
     const a = arrastreRef.current
     if (!a.activo || a.id !== e.pointerId) return
+    // se soltó el botón fuera de la escena (no llegó el pointerup): el arrastre termina aquí
+    if ((e.buttons & 1) === 0) {
+      a.activo = false
+      return
+    }
     const dx = e.clientX - a.x
     const dy = e.clientY - a.y
     a.x = e.clientX
     a.y = e.clientY
     a.movido += Math.abs(dx) + Math.abs(dy)
     if (modo === 'recorrer') {
+      // ya es arrastre (no clic): capturar el puntero para recibir el pointerup aunque se suelte fuera de la escena.
+      // Se captura tarde a propósito: capturar en el pointerdown le quitaría el clic a R3F (selección de cajas).
+      const el = e.currentTarget
+      if (a.movido > 6 && !el.hasPointerCapture(e.pointerId)) {
+        try { el.setPointerCapture(e.pointerId) } catch { /* el puntero ya no está activo */ }
+      }
       const s = CONFIG.recorrer.sensibilidadArrastre
       const est = estRef.current
       est.yaw += dx * s
@@ -900,6 +1149,9 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
   }
 
   const etiquetaEscena = `Vista 3D de la carga de ${codigo} (${modelo.nombre}): ${fmtNum(cajas.length)} cajas colocadas. Modo ${modo === 'orbitar' ? 'Orbitar' : 'Recorrer el interior'}.`
+  const kg1 = (v: number) => fmtKg(Math.round(v * 10) / 10)
+  const m3 = (v: number) => `${fmtNum(Math.round(v * 100) / 100)} m³`
+  const excedeAcomodado = capacidad > 0 && pesoAcomodado > capacidad + 0.05
 
   const hud = (
     <div className="ec3-hud" aria-label="Resumen de la carga">
@@ -912,14 +1164,48 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
           {sinLugar > 0 ? <AlertTriangle size={15} aria-hidden /> : <CircleCheck size={15} aria-hidden />}
           <span>No colocadas:</span> <strong>{fmtNum(sinLugar)}</strong>
         </li>
-        <li className={empaque.excede_peso ? 'ec3-hud-alerta' : undefined}>
-          {empaque.excede_peso ? <AlertTriangle size={15} aria-hidden /> : <Weight size={15} aria-hidden />}
-          <span>Peso:</span> <strong>{fmtKg(Math.round(empaque.peso_kg * 10) / 10)}</strong>
-          <span className="ec3-hud-sub">de {fmtKg(capacidad)} ({fmtPct(empaque.pct_peso)}){empaque.excede_peso ? ' · excede la capacidad' : ''}</span>
+        <li className={`ec3-hud-ancho${(hayNoAcomodado ? excedeAcomodado : empaque.excede_peso) ? ' ec3-hud-alerta' : ''}`}>
+          {(hayNoAcomodado ? excedeAcomodado : empaque.excede_peso) ? <AlertTriangle size={15} aria-hidden /> : <Weight size={15} aria-hidden />}
+          <span>{hayNoAcomodado ? 'Peso de las cajas acomodadas:' : 'Peso a bordo:'}</span> <strong>{kg1(pesoAcomodado)}</strong>
+          <span className="ec3-hud-sub">
+            de {fmtKg(capacidad)} que aguanta ({fmtPct(hayNoAcomodado ? pctDe(pesoAcomodado) : empaque.pct_peso)})
+            {(hayNoAcomodado ? excedeAcomodado : empaque.excede_peso) ? ' · excede la capacidad' : ''}
+          </span>
         </li>
-        <li><Package size={15} aria-hidden /> <span>Volumen ocupado:</span> <strong>{fmtPct(empaque.pct_volumen)}</strong></li>
+        {hayNoAcomodado && (
+          <li className={`ec3-hud-ancho${empaque.excede_peso ? ' ec3-hud-alerta' : ''}`}>
+            {empaque.excede_peso ? <AlertTriangle size={15} aria-hidden /> : <Weight size={15} aria-hidden />}
+            <span>Peso total a bordo (incluye no acomodadas):</span> <strong>{kg1(pesoTotal)}</strong>
+            <span className="ec3-hud-sub">
+              ({fmtPct(empaque.pct_peso)}){empaque.excede_peso ? ' · excede la capacidad' : ''}
+            </span>
+          </li>
+        )}
+        <li className="ec3-hud-ancho">
+          <Package size={15} aria-hidden /> <span>Volumen:</span> <strong>{m3(volOcupado)}</strong>
+          <span className="ec3-hud-sub">de {m3(volMax)} ({fmtPct(empaque.pct_volumen)})</span>
+        </li>
       </ul>
     </div>
+  )
+
+  const datos = (
+    <ul className="ec3-datos" aria-label="Medidas y centro de gravedad">
+      <li>
+        <Ruler size={15} aria-hidden /> <span>Interior:</span>{' '}
+        <strong>{fmtM(L)} × {fmtM(W)} × {fmtM(A)}</strong> <span className="ec3-hud-sub">(largo × ancho × alto) · aguanta {fmtKg(capacidad)} y {m3(volMax)}</span>
+      </li>
+      <li>
+        <Crosshair size={15} aria-hidden /> <span>Centro de gravedad:</span>{' '}
+        <span className="ec3-hud-sub">{textoCg ?? 'sin cajas colocadas'}</span>
+      </li>
+      {peso3D && empaque.distribucion.length > 0 && (
+        <li className="sr-only">
+          Peso por tramo, del frente a las puertas:{' '}
+          {empaque.distribucion.map((kg, k) => `tramo ${k + 1}: ${kg1(kg)}`).join('; ')}.
+        </li>
+      )}
+    </ul>
   )
 
   const aviso = (
@@ -932,43 +1218,66 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
     </div>
   )
 
+  const reintentarEscena = () => {
+    setContextoPerdido(false)
+    setIntento((n) => n + 1)
+  }
+  const avisoError = (reintentar: () => void) => (
+    <div className="ec3-aviso" role="alert">
+      <AlertTriangle size={28} aria-hidden />
+      <div>
+        <strong>Ocurrió un error al dibujar la escena 3D.</strong>
+        <p>El resumen de la carga sigue disponible aquí y en la vista de peso. Puedes intentar dibujarla de nuevo.</p>
+        <button type="button" className="ec3-btn ec3-btn--borde" onClick={() => { reintentar(); reintentarEscena() }}>
+          <RotateCcw size={16} aria-hidden /> Reintentar
+        </button>
+      </div>
+    </div>
+  )
+
   return (
     <figure className="ec3" aria-labelledby={idTitulo}>
       <figcaption id={idTitulo} className="sr-only">Espacio 3D de la carga de {codigo}, {modelo.nombre}</figcaption>
 
-      <div className="ec3-barra" role="toolbar" aria-label="Controles de la vista 3D">
+      {/* Sin role=toolbar (no hay navegación con flechas entre botones); los atajos viven en la escena (role=application). */}
+      <div className="ec3-barra" role="group" aria-label="Controles de la vista 3D">
         <div className="ec3-grupo" role="group" aria-label="Modo de cámara">
-          <button type="button" className="ec3-btn" aria-pressed={modo === 'orbitar'} aria-keyshortcuts="M" onClick={() => cambiarModo('orbitar')}>
+          <button type="button" className="ec3-btn" aria-pressed={modo === 'orbitar'} onClick={() => cambiarModo('orbitar')}>
             <Rotate3d size={16} aria-hidden /> Orbitar
           </button>
           <button
             type="button"
             className="ec3-btn"
             aria-pressed={modo === 'recorrer'}
-            aria-keyshortcuts="M"
             onClick={() => { cambiarModo('recorrer'); escenarioRef.current?.focus({ preventScroll: true }) }}
           >
             <Footprints size={16} aria-hidden /> Recorrer el interior
           </button>
         </div>
         <div className="ec3-grupo" role="group" aria-label="Vistas rápidas">
-          <button type="button" className="ec3-btn" aria-keyshortcuts="1" onClick={() => irVista('trasera')}><DoorOpen size={16} aria-hidden /> Trasera</button>
-          <button type="button" className="ec3-btn" aria-keyshortcuts="2" onClick={() => irVista('lateral')}><Columns3 size={16} aria-hidden /> Lateral</button>
-          <button type="button" className="ec3-btn" aria-keyshortcuts="3" onClick={() => irVista('superior')}><PanelTop size={16} aria-hidden /> Superior</button>
-          <button type="button" className="ec3-btn" aria-keyshortcuts="4" onClick={() => irVista('interior')}><ScanEye size={16} aria-hidden /> Interior</button>
+          <button type="button" className="ec3-btn" onClick={() => irVista('trasera')}><DoorOpen size={16} aria-hidden /> Trasera</button>
+          <button type="button" className="ec3-btn" onClick={() => irVista('lateral')}><Columns3 size={16} aria-hidden /> Lateral</button>
+          <button type="button" className="ec3-btn" onClick={() => irVista('superior')}><PanelTop size={16} aria-hidden /> Superior</button>
+          <button type="button" className="ec3-btn" onClick={() => irVista('interior')}><ScanEye size={16} aria-hidden /> Interior</button>
+        </div>
+        <div className="ec3-grupo" role="group" aria-label="Cómo se dibuja el vehículo">
+          <span className="ec3-grupo-tit"><Truck size={15} aria-hidden /> Vehículo:</span>
+          <button type="button" className="ec3-btn" aria-pressed={vehiculo === 'completo'} onClick={() => setVehiculo('completo')}>
+            <Eye size={16} aria-hidden /> Completo
+          </button>
+          <button type="button" className="ec3-btn" aria-pressed={vehiculo === 'transparente'} onClick={() => setVehiculo('transparente')}>
+            <Layers size={16} aria-hidden /> Paredes transparentes
+          </button>
+          <button type="button" className="ec3-btn" aria-pressed={vehiculo === 'caja'} onClick={() => setVehiculo('caja')}>
+            <EyeOff size={16} aria-hidden /> Solo la caja de carga
+          </button>
         </div>
         <div className="ec3-grupo" role="group" aria-label="Opciones de visualización">
-          <button
-            type="button"
-            className="ec3-btn"
-            aria-pressed={paredes === 'transparentes'}
-            onClick={() => setParedes((p) => (p === 'transparentes' ? 'ocultas' : 'transparentes'))}
-          >
-            {paredes === 'transparentes' ? <Eye size={16} aria-hidden /> : <EyeOff size={16} aria-hidden />}
-            Paredes: {paredes}
-          </button>
           <button type="button" className="ec3-btn" aria-pressed={medidas} onClick={() => setMedidas((v) => !v)}>
             <Ruler size={16} aria-hidden /> Medidas
+          </button>
+          <button type="button" className="ec3-btn" aria-pressed={peso3D} onClick={() => setPeso3D((v) => !v)}>
+            <Weight size={16} aria-hidden /> Peso en 3D
           </button>
         </div>
         <div className="ec3-grupo" role="group" aria-label="Color de las cajas">
@@ -991,6 +1300,7 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
           aria-roledescription="escena 3D"
           aria-label={etiquetaEscena}
           aria-describedby={idAyuda}
+          aria-keyshortcuts="M 1 2 3 4 N P Escape W A S D Q E R F ArrowUp ArrowDown ArrowLeft ArrowRight + -"
           onKeyDown={onKeyDown}
           onKeyUp={onKeyUp}
           onBlur={() => teclasRef.current.clear()}
@@ -998,15 +1308,28 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
+          onLostPointerCapture={onPointerUp}
         >
           {webgl ? (
-            <LimiteError fallback={aviso}>
+            <LimiteError key={intento} resetKey={resetKey} fallback={avisoError}>
               <Canvas
                 frameloop="demand"
                 flat
                 dpr={CONFIG.dpr}
                 camera={{ fov: CONFIG.camara.fov, near: CONFIG.camara.cerca, far: CONFIG.camara.lejos, position: camaraInicial }}
                 gl={{ antialias: true }}
+                onCreated={({ gl }) => {
+                  quitarEscuchasRef.current?.()
+                  const el = gl.domElement
+                  const perdido = () => setContextoPerdido(true)
+                  const recuperado = () => { setContextoPerdido(false); invalidate() }
+                  el.addEventListener('webglcontextlost', perdido)
+                  el.addEventListener('webglcontextrestored', recuperado)
+                  quitarEscuchasRef.current = () => {
+                    el.removeEventListener('webglcontextlost', perdido)
+                    el.removeEventListener('webglcontextrestored', recuperado)
+                  }
+                }}
                 onPointerMissed={() => { if (arrastreRef.current.movido <= 6) setSel(null) }}
               >
                 <color attach="background" args={[CONFIG.colores.fondo]} />
@@ -1019,14 +1342,14 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
                   <meshStandardMaterial color={CONFIG.colores.suelo} />
                 </mesh>
 
-                {paredes === 'transparentes' && (
-                  <LimiteError fallback={null}>
+                {vehiculo !== 'caja' && (
+                  <LimiteError fallback={null} resetKey={modelo.id}>
                     <Suspense fallback={null}>
-                      <ModeloVehiculo3D modelo={modelo} codigo={codigo} transparente puertasAbiertas />
+                      <ModeloVehiculo3D modelo={modelo} codigo={codigo} transparente={vehiculo === 'transparente'} puertasAbiertas />
                     </Suspense>
                   </LimiteError>
                 )}
-                <CajaInterior L={L} W={W} A={A} paredesInteriores={modo === 'recorrer' && paredes === 'transparentes'} />
+                <CajaInterior L={L} W={W} A={A} paredesInteriores={modo === 'recorrer' && vehiculo !== 'caja'} />
 
                 <InstanciasCajas
                   cajas={cajas}
@@ -1041,8 +1364,21 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
                   <Contorno p={cajas[hover].p} s={cajas[hover].s} color={CONFIG.colores.resalte} crecer={0.015} />
                 )}
                 {cajaTip && <TipCaja k={cajaTip} descripcion={descripciones?.[cajaTip.c.sku]} />}
-                {prueba && <Fantasma prueba={prueba} item={pruebaItem} L={L} W={W} />}
-                {medidas && <Medidas L={L} W={W} A={A} maxX={maxX} soloLibre={modo === 'recorrer'} />}
+                {prueba && (
+                  <Fantasma
+                    prueba={prueba}
+                    item={pruebaItem}
+                    L={L}
+                    W={W}
+                    A={A}
+                    libreLargo={L - maxX}
+                    pesoLibre={capacidad - pesoTotal}
+                  />
+                )}
+                {medidas && (
+                  <Medidas L={L} W={W} A={A} maxX={maxX} volLibreM3={volLibre} pctLibre={pctLibreVol} soloLibre={modo === 'recorrer'} />
+                )}
+                {peso3D && <Peso3D cg={empaque.centro_gravedad} distribucion={empaque.distribucion ?? []} L={L} W={W} piso={piso} />}
 
                 {modo === 'orbitar' ? (
                   <>
@@ -1075,6 +1411,19 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
             aviso
           )}
         </div>
+
+        {webgl && contextoPerdido && (
+          <div className="ec3-aviso ec3-aviso--encima" role="alert">
+            <MonitorX size={28} aria-hidden />
+            <div>
+              <strong>Se perdió la vista 3D (el equipo liberó la tarjeta gráfica).</strong>
+              <p>Suele recuperarse sola en unos segundos. Si no, vuelve a dibujarla.</p>
+              <button type="button" className="ec3-btn ec3-btn--borde" onClick={reintentarEscena}>
+                <RotateCcw size={16} aria-hidden /> Reintentar
+              </button>
+            </div>
+          </div>
+        )}
 
         {textoPrueba && (
           <div className={`ec3-prueba ${prueba?.cabe ? 'ec3-prueba--cabe' : 'ec3-prueba--nocabe'}`} role="status">
@@ -1118,16 +1467,25 @@ export default function EscenaCarga3D(props: EscenaCarga3DProps) {
             {leyenda.length === 0 && <li className="ec3-leyenda-mas">Sin cajas colocadas</li>}
           </ul>
         ) : (
-          <div className="ec3-calor" aria-label="Mapa de calor por peso de caja">
-            <span>Ligera: {fmtKg(rangoPeso[0])}</span>
+          <div className="ec3-calor" role="group" aria-label="Mapa de calor por peso de caja">
+            <Weight size={15} aria-hidden />
+            <span>0 kg</span>
             <span
               className="ec3-calor-barra"
               style={{ background: `linear-gradient(90deg, ${CONFIG.colores.calorMin}, ${CONFIG.colores.calorMax})` }}
               aria-hidden
             />
-            <span>Pesada: {fmtKg(rangoPeso[1])}</span>
+            <span>{kg1(topeCalor)}</span>
+            <span className="ec3-calor-rango">
+              {cajas.length === 0
+                ? 'Sin cajas colocadas'
+                : rangoPeso[1] - rangoPeso[0] < CONFIG.calor.empateKg
+                  ? `Todas las cajas pesan ${kg1(rangoPeso[1])}`
+                  : `Cajas de ${kg1(rangoPeso[0])} a ${kg1(rangoPeso[1])}`}
+            </span>
           </div>
         )}
+        {datos}
         <p id={idAyuda} className="ec3-ayuda">
           <Keyboard size={15} aria-hidden />
           <span>

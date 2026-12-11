@@ -3,25 +3,29 @@
 // y la cabina apunta hacia -x. El suelo del patio está en y=0 y cada vehículo se eleva alturaPiso(modelo).
 // Se carga con React.lazy (export default). Con frameloop="demand" solo se dibuja cuando algo cambia.
 import {
-  Component, Suspense, useEffect, useId, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject,
+  Component, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  type ComponentRef, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject,
 } from 'react'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Html, OrbitControls } from '@react-three/drei'
-import { Path, Shape } from 'three'
+import { Path, Shape, Vector3 } from 'three'
 import {
-  AlertTriangle, CalendarClock, CheckCircle2, LocateFixed, MonitorX, Package, Truck, UserRound, Wrench,
+  AlertTriangle, CalendarClock, CheckCircle2, LocateFixed, MonitorX, Package, RefreshCw, RotateCcw, RotateCw, Truck,
+  UserRound, Wrench, ZoomIn, ZoomOut,
 } from 'lucide-react'
 import ModeloVehiculo3D, { alturaPiso } from './ModeloVehiculo3D'
 import type { EstadoUnidad, ModeloVehiculo, UnidadPatio } from '../../lib/api'
-import { etiquetaUnidad, fmtKg } from '../../lib/format'
+import { etiquetaUnidad, fmtKg, fmtNum } from '../../lib/format'
 import { useTema } from '../../lib/tema'
-import { Boton, EtiquetaDemo, UnidadChip } from '../ui'
+import { Boton, EtiquetaDemo, UnidadChip, Vacio } from '../ui'
 import './vehiculos3d.css'
 
 // ───────────────────────── CONFIG visual (ajustar aquí con la referencia del usuario) ─────────────────────────
 const CONFIG = {
   camara: {
     fov: 40,
+    near: 0.1,
+    far: 600,
     /** dirección desde el centro del patio hacia la cámara (se normaliza): -x = frente de las cabinas */
     direccion: [-0.8, 0.62, 0.72] as [number, number, number],
     /** distancia = max(ancho del patio, fondo) * factor + extra */
@@ -41,6 +45,14 @@ const CONFIG = {
     anguloPolarMax: Math.PI / 2 - 0.06,
     /** px que puede moverse el puntero entre presionar y soltar para contar como clic */
     umbralClicPx: 6,
+    /** altura máxima (m) del punto de mira al desplazar */
+    alturaMaxObjetivo: 6,
+    /** botones y teclado: factor de acercamiento por paso (<1 acerca) */
+    pasoZoom: 0.82,
+    /** botones y teclado: grados por giro */
+    pasoGiroGrados: 15,
+    /** teclado (flechas): metros por paso de desplazamiento */
+    pasoDesplazamiento: 1.2,
   },
   colores: {
     fondo: '#fafafa',
@@ -63,7 +75,12 @@ const CONFIG = {
     resaltado: '#e0294a',
     seleccion: '#e0294a',
   },
-  luces: { ambiente: 0.75, direccional: 1.15, posicion: [-12, 18, 10] as [number, number, number] },
+  luces: {
+    ambiente: 0.75,
+    direccional: 1.15,
+    posicion: [-12, 18, 10] as [number, number, number],
+    hemisferio: { cielo: '#ffffff', suelo: '#bdbdbd', intensidad: 0.35 },
+  },
   patio: {
     anchoCajonMin: 3.1,
     holguraLateral: 1.3,
@@ -78,6 +95,7 @@ const CONFIG = {
   },
   /** largo aproximado de la cabina por tipo (solo para dimensionar cajón, aro y etiqueta) */
   largoCabina: { van: 1.5, camioneta: 1.9, camion: 2.3 },
+  /** la pila ocupa el largo de la caja en proporción al PESO (carga/capacidad), no al volumen */
   pila: { largoTarima: 1.2, separacion: 0.08, holguraPared: 0.08, altoRelativo: 0.72, altoTarima: 0.12 },
   paredesTransparentes: true,
   aro: { grosor: 0.16, holguraX: 0.55, holguraZ: 0.35, opacidadResaltado: 0.14 },
@@ -97,39 +115,49 @@ const MODELO_GENERICO: ModeloVehiculo = {
   capacidad_kg: 0, largo_m: 4, ancho_m: 2, alto_m: 2, volumen_m3: 16, carroceria: 'cabina', ejes: 2, color: '#ffffff',
 }
 
+/** Resultado cacheado: cada prueba crea un contexto WebGL; se libera al momento para no gastar el límite del navegador. */
+let webglCache: boolean | null = null
 function hayWebGL(): boolean {
+  if (webglCache !== null) return webglCache
   if (typeof document === 'undefined') return false
   try {
     const c = document.createElement('canvas')
-    return !!(window.WebGLRenderingContext && (c.getContext('webgl2') || c.getContext('webgl')))
+    const gl = (c.getContext('webgl2') || c.getContext('webgl')) as WebGLRenderingContext | WebGL2RenderingContext | null
+    webglCache = !!(window.WebGLRenderingContext && gl)
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
   } catch {
-    return false
+    webglCache = false
   }
+  return webglCache
 }
 
-function resolverModelo(u: UnidadPatio, modelos: ModeloVehiculo[]): ModeloVehiculo | null {
-  return (
-    modelos.find((m) => m.id === u.modelo_id) ??
-    modelos.find((m) => m.tipo === u.tipo) ??
-    modelos[0] ??
-    null
-  )
+/** Modelo exacto de la unidad; si no lo hay, uno de referencia (mismo tipo, o el primero) solo para dibujar. */
+function resolverModelo(u: UnidadPatio, modelos: ModeloVehiculo[]): { modelo: ModeloVehiculo; exacto: boolean } {
+  const exacto = u.modelo_id ? modelos.find((m) => m.id === u.modelo_id) : undefined
+  if (exacto) return { modelo: exacto, exacto: true }
+  return { modelo: modelos.find((m) => m.tipo === u.tipo) ?? modelos[0] ?? MODELO_GENERICO, exacto: false }
 }
 
 const largoCabina = (m: ModeloVehiculo) =>
   m.carroceria === 'van' ? CONFIG.largoCabina.van : m.tipo === 'camion' ? CONFIG.largoCabina.camion : CONFIG.largoCabina.camioneta
 
+const acotarNum = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
+
 interface Plaza {
   u: UnidadPatio
   modelo: ModeloVehiculo
+  /** true si la unidad no tiene modelo asignado (o no está en el catálogo) y se dibuja uno de referencia */
   generico: boolean
   z: number
   anchoCajon: number
   cabina: number
+  /** 0 = capacidad desconocida */
   capacidad: number
-  ratio: number
+  carga: number
+  /** carga/capacidad; null si la capacidad es desconocida */
+  ratio: number | null
   excede: boolean
-  pct: number
+  pct: number | null
 }
 
 interface Distribucion {
@@ -145,18 +173,21 @@ interface Distribucion {
 function distribuir(unidades: UnidadPatio[], modelos: ModeloVehiculo[]): Distribucion {
   const P = CONFIG.patio
   const base = unidades.map((u) => {
-    const encontrado = resolverModelo(u, modelos)
-    const modelo = encontrado ?? MODELO_GENERICO
-    const capacidad = Number(u.capacidad_kg) > 0 ? Number(u.capacidad_kg) : Number(modelo.capacidad_kg)
+    const { modelo, exacto } = resolverModelo(u, modelos)
+    // la capacidad del modelo de referencia no es de la unidad: solo se usa la del modelo exacto
+    const capacidad = Number(u.capacidad_kg) > 0 ? Number(u.capacidad_kg) : exacto ? Math.max(0, Number(modelo.capacidad_kg) || 0) : 0
     const carga = Math.max(0, Number(u.carga_kg) || 0)
-    const ratio = capacidad > 0 ? carga / capacidad : carga > 0 ? 2 : 0
+    const ratio = capacidad > 0 ? carga / capacidad : null
     return {
-      u, modelo, generico: !encontrado, capacidad, ratio, excede: ratio > 1, pct: Math.round(ratio * 100),
+      u, modelo, generico: !exacto, capacidad, carga, ratio,
+      excede: ratio !== null && ratio > 1,
+      pct: ratio === null ? null : Math.round(ratio * 100),
       cabina: largoCabina(modelo),
       anchoCajon: Math.max(P.anchoCajonMin, modelo.ancho_m + P.holguraLateral),
     }
   })
-  const anchoPatio = base.reduce((s, b) => s + b.anchoCajon, 0)
+  // nunca 0 (evita geometrías de ancho 0 si llegara una lista vacía)
+  const anchoPatio = Math.max(P.anchoCajonMin, base.reduce((s, b) => s + b.anchoCajon, 0))
   let acumulado = -anchoPatio / 2
   const plazas: Plaza[] = base.map((b) => {
     const z = acumulado + b.anchoCajon / 2
@@ -188,6 +219,13 @@ const ICONO_ESTADO: Record<EstadoUnidad, typeof Truck> = {
   mantenimiento: Wrench,
 }
 
+const textoCajas = (c: number) => `${fmtNum(Math.max(0, Number(c) || 0))} ${Number(c) === 1 ? 'caja' : 'cajas'}`
+const textoPct = (p: Plaza) => (p.pct === null ? 'Capacidad desconocida' : `${p.pct}% de carga`)
+const textoModelo = (p: Plaza) =>
+  p.generico
+    ? `Sin modelo asignado (se muestra ${p.modelo === MODELO_GENERICO ? 'un modelo genérico' : p.modelo.nombre} de referencia, demo)`
+    : p.modelo.nombre
+
 // ───────────────────────── Piezas 3D ─────────────────────────
 /** Elipse (aro o relleno) sobre el piso, con grosor uniforme. */
 function Elipse({ rx, rz, grosor, color, opacidad = 1 }: { rx: number; rz: number; grosor?: number; color: string; opacidad?: number }) {
@@ -209,9 +247,10 @@ function Elipse({ rx, rz, grosor, color, opacidad = 1 }: { rx: number; rz: numbe
   )
 }
 
-/** Pila de tarimas desde la pared frontal hacia las puertas, proporcional a carga/capacidad. Roja si excede. */
-function PilaCarga({ modelo, ratio }: { modelo: ModeloVehiculo; ratio: number }) {
+/** Pila de tarimas desde la pared frontal hacia las puertas, proporcional al PESO (carga/capacidad). Roja si excede. */
+function PilaCarga({ modelo, ratio, paleta }: { modelo: ModeloVehiculo; ratio: number | null; paleta: Paleta }) {
   const P = CONFIG.pila
+  if (ratio === null) return null
   const r = Math.min(Math.max(ratio, 0), 1)
   if (r <= 0) return null
   const excede = ratio > 1
@@ -229,14 +268,14 @@ function PilaCarga({ modelo, ratio }: { modelo: ModeloVehiculo; ratio: number })
       piezas.push({ x: x0 + largo / 2, z: -modelo.ancho_m / 2 + P.holguraPared + anchoCol / 2 + c * (anchoCol + P.separacion), largo })
     }
   }
-  const colorCaja = excede ? CONFIG.colores.excede : CONFIG.colores.carga
+  const colorCaja = excede ? paleta.excede : paleta.carga
   return (
     <group>
       {piezas.map((p, i) => (
         <group key={i} position={[p.x, 0, p.z]}>
           <mesh position={[0, P.altoTarima / 2, 0]}>
             <boxGeometry args={[p.largo, P.altoTarima, anchoCol]} />
-            <meshStandardMaterial color={CONFIG.colores.tarima} roughness={0.95} />
+            <meshStandardMaterial color={paleta.tarima} roughness={0.95} />
           </mesh>
           <mesh position={[0, P.altoTarima + altoPila / 2, 0]}>
             <boxGeometry args={[p.largo * 0.96, altoPila, anchoCol * 0.96]} />
@@ -250,21 +289,27 @@ function PilaCarga({ modelo, ratio }: { modelo: ModeloVehiculo; ratio: number })
 
 function Etiqueta({ p, completa, seleccionada, resaltada }: { p: Plaza; completa: boolean; seleccionada: boolean; resaltada: boolean }) {
   const Icono = ICONO_ESTADO[p.u.estado] ?? Truck
+  const alerta = p.excede || p.pct === null
   return (
     <div
       aria-hidden
       className={`vh3d-etq${seleccionada ? ' vh3d-etq--sel' : ''}${resaltada ? ' vh3d-etq--hover' : ''}${p.excede ? ' vh3d-etq--excede' : ''}`}
     >
       <strong className="vh3d-etq-codigo">{p.u.codigo}</strong>
+      {completa && p.generico && (
+        <span className="vh3d-etq-linea vh3d-etq-ref">
+          <AlertTriangle size={12} aria-hidden /> Sin modelo asignado · referencia (demo)
+        </span>
+      )}
       {completa && (
         <span className="vh3d-etq-linea">
           <UserRound size={12} aria-hidden /> {p.u.chofer ?? 'Sin chofer'}
         </span>
       )}
       <span className="vh3d-etq-linea vh3d-etq-carga">
-        {p.excede ? <AlertTriangle size={12} aria-hidden /> : <Package size={12} aria-hidden />}
-        {p.pct}% de carga
-        {completa && ` · ${fmtKg(Number(p.u.carga_kg) || 0)} / ${p.capacidad > 0 ? fmtKg(p.capacidad) : 'sin capacidad'}`}
+        {alerta ? <AlertTriangle size={12} aria-hidden /> : <Package size={12} aria-hidden />}
+        {textoPct(p)}
+        {completa && ` · ${fmtKg(p.carga)} / ${p.capacidad > 0 ? fmtKg(p.capacidad) : '—'} · ${textoCajas(p.u.cajas)}`}
         {p.excede && ' · Excede'}
       </span>
       {completa && (
@@ -323,7 +368,7 @@ function UnidadEnPatio({
           puertasAbiertas={false}
           seleccionado={seleccionada}
         />
-        <PilaCarga modelo={m} ratio={p.ratio} />
+        <PilaCarga modelo={m} ratio={p.ratio} paleta={paleta} />
         <Html
           position={[centroX, altoEtq, 0]}
           center
@@ -388,13 +433,18 @@ function Patio({ d, paleta }: { d: Distribucion; paleta: Paleta }) {
 
 type Controles = ComponentRef<typeof OrbitControls>
 
-/** Coloca la cámara en la vista general al montar, al cambiar el patio y al pulsar «Centrar». */
-function Encuadre({ d, nonce, controles }: { d: Distribucion; nonce: number; controles: RefObject<Controles | null> }) {
+/**
+ * Coloca la cámara en la vista general al montar, al pulsar «Centrar» y cuando cambia el número de unidades.
+ * Recargas del patio con las mismas unidades (subir/bajar carga) no mueven la cámara del usuario.
+ */
+function Encuadre({ d, clave, controles }: { d: Distribucion; clave: string; controles: RefObject<Controles | null> }) {
   const camera = useThree((s) => s.camera)
   const invalidate = useThree((s) => s.invalidate)
-  const clave = `${d.posicion.map((v) => v.toFixed(2)).join(',')}|${d.objetivo.map((v) => v.toFixed(2)).join(',')}`
   const dRef = useRef(d)
-  dRef.current = d
+  // la distribución más reciente, sin volver a encuadrar por cada recarga (el efecto de abajo solo depende de `clave`)
+  useLayoutEffect(() => {
+    dRef.current = d
+  }, [d])
   useEffect(() => {
     const { posicion, objetivo } = dRef.current
     camera.position.set(...posicion)
@@ -405,11 +455,14 @@ function Encuadre({ d, nonce, controles }: { d: Distribucion; nonce: number; con
       c.update()
     }
     invalidate()
-  }, [clave, nonce, camera, controles, invalidate])
+  }, [clave, camera, controles, invalidate])
   return null
 }
 
-class LimiteError extends Component<{ children: ReactNode; aviso: ReactNode }, { error: boolean }> {
+class LimiteError extends Component<
+  { children: ReactNode; aviso: (reintentar: () => void) => ReactNode; clave: string | number },
+  { error: boolean }
+> {
   state = { error: false }
   static getDerivedStateFromError() {
     return { error: true }
@@ -417,17 +470,25 @@ class LimiteError extends Component<{ children: ReactNode; aviso: ReactNode }, {
   componentDidCatch(e: unknown) {
     console.error('PatioFlota3D:', e)
   }
+  componentDidUpdate(prev: { clave: string | number }) {
+    if (prev.clave !== this.props.clave && this.state.error) this.setState({ error: false })
+  }
   render() {
-    return this.state.error ? this.props.aviso : this.props.children
+    return this.state.error ? this.props.aviso(() => this.setState({ error: false })) : this.props.children
   }
 }
 
-function AvisoSin3D({ texto }: { texto: string }) {
+function AvisoSin3D({ texto, onReintentar }: { texto: string; onReintentar?: () => void }) {
   return (
     <div className="vh3d-sin3d" role="note">
       <MonitorX size={28} aria-hidden />
       <strong>Vista 3D no disponible</strong>
       <span>{texto}</span>
+      {onReintentar && (
+        <Boton variante="secundario" tam="sm" icono={<RefreshCw size={14} aria-hidden />} onClick={onReintentar}>
+          Reintentar
+        </Boton>
+      )}
     </div>
   )
 }
@@ -445,53 +506,154 @@ export interface PatioFlota3DProps {
 
 export default function PatioFlota3D(props: PatioFlota3DProps) {
   const { unidades, modelos, seleccion = null, onSeleccionar, alto = 380, lista = 'accesible' } = props
-  const webgl = useMemo(hayWebGL, [])
+  const webgl = useMemo(() => hayWebGL(), [])
   const { tema } = useTema()
   const paleta: Paleta = useMemo(() => (tema === 'negativo' ? { ...CONFIG.colores, ...CONFIG.coloresOscuro } : { ...CONFIG.colores }), [tema])
   const d = useMemo(() => distribuir(unidades, modelos), [unidades, modelos])
   const [hover, setHover] = useState<{ codigo: string; origen: '3d' | 'lista' } | null>(null)
   const [nonce, setNonce] = useState(0)
+  /** se incrementa para volver a montar el Canvas tras perder el contexto WebGL */
+  const [intento, setIntento] = useState(0)
+  const [contextoPerdido, setContextoPerdido] = useState(false)
+  const quitarEscucha = useRef<(() => void) | null>(null)
   const controles = useRef<Controles | null>(null)
   const lienzo = useRef<HTMLDivElement | null>(null)
   const C = CONFIG.controles
   const completas = d.plazas.length <= CONFIG.etiqueta.maxCompletas
   const idTitulo = useId()
+  const idAyuda = useId()
+  // la cámara del Canvas se crea una sola vez; después la mueve Encuadre
+  const [camaraInicial] = useState(() => ({ fov: CONFIG.camara.fov, near: CONFIG.camara.near, far: CONFIG.camara.far, position: d.posicion }))
 
   useEffect(() => {
     if (lienzo.current) lienzo.current.style.cursor = hover?.origen === '3d' ? 'pointer' : ''
   }, [hover])
 
+  useEffect(() => () => quitarEscucha.current?.(), [])
+
   const entrar = (codigo: string) => setHover({ codigo, origen: '3d' })
   const salir = (codigo: string) => setHover((h) => (h?.codigo === codigo ? null : h))
   const elegir = (codigo: string) => onSeleccionar?.(codigo)
 
-  /** mantiene el punto de mira dentro del patio y por encima del suelo */
-  const acotar = () => {
+  /** mantiene el punto de mira dentro del patio y por encima del suelo; la cámara se mueve lo mismo para no girar la vista */
+  const acotar = useCallback(() => {
     const c = controles.current
     if (!c) return
     const t = c.target
     const { xMin, xMax, zMin, zMax } = d.limites
-    t.x = Math.min(xMax, Math.max(xMin, t.x))
-    t.z = Math.min(zMax, Math.max(zMin, t.z))
-    t.y = Math.min(6, Math.max(0, t.y))
+    const nx = acotarNum(t.x, xMin, xMax)
+    const ny = acotarNum(t.y, 0, C.alturaMaxObjetivo)
+    const nz = acotarNum(t.z, zMin, zMax)
+    const dx = nx - t.x
+    const dy = ny - t.y
+    const dz = nz - t.z
+    if (dx === 0 && dy === 0 && dz === 0) return
+    t.set(nx, ny, nz)
+    c.object.position.x += dx
+    c.object.position.y += dy
+    c.object.position.z += dz
+  }, [d.limites, C.alturaMaxObjetivo])
+
+  /** acercar (<1) o alejar (>1) respetando las distancias mínima y máxima */
+  const zoom = (factor: number) => {
+    const c = controles.current
+    if (!c) return
+    const offset = c.object.position.clone().sub(c.target)
+    offset.setLength(acotarNum(offset.length() * factor, c.minDistance, c.maxDistance))
+    c.object.position.copy(c.target).add(offset)
+    c.update()
+  }
+  /** gira la cámara alrededor del punto de mira (eje vertical) */
+  const girar = (grados: number) => {
+    const c = controles.current
+    if (!c) return
+    const offset = c.object.position.clone().sub(c.target)
+    offset.applyAxisAngle(new Vector3(0, 1, 0), (grados * Math.PI) / 180)
+    c.object.position.copy(c.target).add(offset)
+    c.update()
+  }
+  /** desplaza cámara y punto de mira sobre el piso: adelante (+) / atrás (-), derecha (+) / izquierda (-) */
+  const desplazar = (adelante: number, derecha: number) => {
+    const c = controles.current
+    if (!c) return
+    const frente = c.target.clone().sub(c.object.position)
+    frente.y = 0
+    if (frente.lengthSq() < 1e-6) frente.set(1, 0, 0)
+    frente.normalize()
+    const lado = frente.clone().cross(new Vector3(0, 1, 0)).normalize()
+    const delta = frente.multiplyScalar(adelante * C.pasoDesplazamiento).add(lado.multiplyScalar(derecha * C.pasoDesplazamiento))
+    c.target.add(delta)
+    c.object.position.add(delta)
+    c.update()
+  }
+
+  const alTeclear = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget || e.altKey || e.ctrlKey || e.metaKey) return
+    const G = C.pasoGiroGrados
+    let manejada = true
+    switch (e.key) {
+      case 'ArrowUp': desplazar(1, 0); break
+      case 'ArrowDown': desplazar(-1, 0); break
+      case 'ArrowLeft': if (e.shiftKey) girar(G); else desplazar(0, -1); break
+      case 'ArrowRight': if (e.shiftKey) girar(-G); else desplazar(0, 1); break
+      case '+': case '=': zoom(C.pasoZoom); break
+      case '-': case '_': zoom(1 / C.pasoZoom); break
+      case 'Home': setNonce((n) => n + 1); break
+      default: manejada = false
+    }
+    if (manejada) e.preventDefault()
+  }
+
+  const reintentar = () => {
+    quitarEscucha.current?.()
+    quitarEscucha.current = null
+    setContextoPerdido(false)
+    setIntento((i) => i + 1)
+  }
+
+  if (!d.plazas.length) {
+    return (
+      <section className="vh3d-patio" aria-label="Patio de la flota en 3D">
+        <Vacio titulo="No hay unidades en el patio" icono={<Truck aria-hidden />} />
+      </section>
+    )
   }
 
   const excedidas = d.plazas.filter((p) => p.excede).length
-  const resumen = `Patio con ${d.plazas.length} ${d.plazas.length === 1 ? 'unidad' : 'unidades'}${excedidas ? `; ${excedidas} con carga excedida` : ''}.`
+  const sinCapacidad = d.plazas.filter((p) => p.pct === null).length
+  const resumen =
+    `Patio con ${d.plazas.length} ${d.plazas.length === 1 ? 'unidad' : 'unidades'}` +
+    `${excedidas ? `; ${excedidas} con carga excedida` : ''}${sinCapacidad ? `; ${sinCapacidad} con capacidad desconocida` : ''}.`
+  const mostrar3D = webgl && !contextoPerdido
+  const estiloPaleta = { '--vh3d-carga': paleta.carga, '--vh3d-excede': paleta.excede } as CSSProperties
 
   return (
-    <section className="vh3d-patio" aria-label="Patio de la flota en 3D">
+    <section className="vh3d-patio" aria-label="Patio de la flota en 3D" style={estiloPaleta}>
       <div className="vh3d-barra">
         <div className="vh3d-leyenda" aria-hidden>
-          <span><i className="vh3d-muestra vh3d-muestra--carga" /> Carga a bordo</span>
+          <span><i className="vh3d-muestra vh3d-muestra--carga" /> Pila proporcional al peso (demo)</span>
           <span><i className="vh3d-muestra vh3d-muestra--excede" /><AlertTriangle size={12} /> Excede capacidad</span>
           <span><i className="vh3d-muestra vh3d-muestra--sel" /> Seleccionada</span>
         </div>
         <EtiquetaDemo>Acomodo en patio (demo)</EtiquetaDemo>
-        {webgl && (
-          <Boton variante="secundario" tam="sm" icono={<LocateFixed size={14} aria-hidden />} onClick={() => setNonce((n) => n + 1)}>
-            Centrar
-          </Boton>
+        {mostrar3D && (
+          <div className="vh3d-controles" role="group" aria-label="Controles de la cámara 3D">
+            <Boton variante="secundario" tam="sm" icono={<ZoomIn size={14} aria-hidden />} aria-label="Acercar" title="Acercar (+)" onClick={() => zoom(C.pasoZoom)} />
+            <Boton variante="secundario" tam="sm" icono={<ZoomOut size={14} aria-hidden />} aria-label="Alejar" title="Alejar (−)" onClick={() => zoom(1 / C.pasoZoom)} />
+            <Boton
+              variante="secundario" tam="sm" icono={<RotateCcw size={14} aria-hidden />}
+              aria-label={`Girar ${C.pasoGiroGrados}° a la izquierda`} title={`Girar ${C.pasoGiroGrados}° a la izquierda (Mayús + ←)`}
+              onClick={() => girar(C.pasoGiroGrados)}
+            />
+            <Boton
+              variante="secundario" tam="sm" icono={<RotateCw size={14} aria-hidden />}
+              aria-label={`Girar ${C.pasoGiroGrados}° a la derecha`} title={`Girar ${C.pasoGiroGrados}° a la derecha (Mayús + →)`}
+              onClick={() => girar(-C.pasoGiroGrados)}
+            />
+            <Boton variante="secundario" tam="sm" icono={<LocateFixed size={14} aria-hidden />} title="Centrar (Inicio)" onClick={() => setNonce((n) => n + 1)}>
+              Centrar
+            </Boton>
+          </div>
         )}
       </div>
 
@@ -500,22 +662,50 @@ export default function PatioFlota3D(props: PatioFlota3DProps) {
         className="vh3d-lienzo"
         style={{ height: alto }}
         onPointerLeave={() => setHover((h) => (h?.origen === '3d' ? null : h))}
+        {...(mostrar3D
+          ? {
+              tabIndex: 0,
+              role: 'application',
+              'aria-roledescription': 'vista 3D',
+              'aria-label': `Vista 3D del patio. ${resumen}`,
+              'aria-describedby': idAyuda,
+              onKeyDown: alTeclear,
+            }
+          : {})}
       >
         {!webgl ? (
           <AvisoSin3D texto="Tu navegador o equipo no tiene WebGL activo. Usa la lista de unidades para consultar la carga." />
+        ) : contextoPerdido ? (
+          <AvisoSin3D texto="Se perdió el contexto gráfico (WebGL). Usa la lista de unidades o vuelve a intentar." onReintentar={reintentar} />
         ) : (
-          <LimiteError aviso={<AvisoSin3D texto="No se pudo dibujar la escena 3D. Usa la lista de unidades para consultar la carga." />}>
+          <LimiteError
+            clave={`${d.plazas.length}|${tema}|${intento}`}
+            aviso={(reiniciar) => (
+              <AvisoSin3D texto="No se pudo dibujar la escena 3D. Usa la lista de unidades para consultar la carga." onReintentar={reiniciar} />
+            )}
+          >
             <Canvas
+              key={intento}
               frameloop="demand"
               dpr={[1, 2]}
-              camera={{ fov: CONFIG.camara.fov, near: 0.1, far: 600, position: d.posicion }}
+              camera={camaraInicial}
               fallback={<AvisoSin3D texto="Tu navegador no soporta WebGL." />}
               aria-hidden
+              onCreated={({ gl }) => {
+                quitarEscucha.current?.()
+                const el = gl.domElement
+                const alPerder = (ev: Event) => {
+                  ev.preventDefault()
+                  setContextoPerdido(true)
+                }
+                el.addEventListener('webglcontextlost', alPerder)
+                quitarEscucha.current = () => el.removeEventListener('webglcontextlost', alPerder)
+              }}
             >
               <color attach="background" args={[paleta.fondo]} />
               <ambientLight intensity={CONFIG.luces.ambiente} />
               <directionalLight position={CONFIG.luces.posicion} intensity={CONFIG.luces.direccional} />
-              <hemisphereLight args={['#ffffff', '#bdbdbd', 0.35]} />
+              <hemisphereLight args={[CONFIG.luces.hemisferio.cielo, CONFIG.luces.hemisferio.suelo, CONFIG.luces.hemisferio.intensidad]} />
               <Suspense fallback={null}>
                 <Patio d={d} paleta={paleta} />
                 {d.plazas.map((p, i) => {
@@ -549,14 +739,16 @@ export default function PatioFlota3D(props: PatioFlota3DProps) {
                 screenSpacePanning={false}
                 onChange={acotar}
               />
-              <Encuadre d={d} nonce={nonce} controles={controles} />
+              <Encuadre d={d} clave={`${nonce}|${d.plazas.length}`} controles={controles} />
             </Canvas>
           </LimiteError>
         )}
       </div>
-      {webgl && (
-        <p className="vh3d-ayuda">
-          Arrastra para girar · rueda o pellizco para acercar · clic derecho o dos dedos para desplazar · clic en una unidad para abrirla.
+      {mostrar3D && (
+        <p className="vh3d-ayuda" id={idAyuda}>
+          Ratón: arrastra para girar · rueda o pellizco para acercar · clic derecho o dos dedos para desplazar · clic en una unidad para
+          abrirla. Teclado (con la vista enfocada): flechas para desplazar · Mayús + ←/→ para girar · + / − para acercar o alejar · Inicio
+          para centrar.
         </p>
       )}
 
@@ -567,6 +759,7 @@ export default function PatioFlota3D(props: PatioFlota3DProps) {
         <ul className="vh3d-lista" aria-labelledby={idTitulo}>
           {d.plazas.map((p) => {
             const sel = p.u.codigo === seleccion
+            const alerta = p.excede || p.pct === null
             const clase = `vh3d-item${sel ? ' vh3d-item--sel' : ''}${p.excede ? ' vh3d-item--excede' : ''}`
             const contenido = (
               <>
@@ -574,20 +767,20 @@ export default function PatioFlota3D(props: PatioFlota3DProps) {
                   <strong>{p.u.codigo}</strong>
                   <UnidadChip estado={p.u.estado} />
                 </span>
-                <span className="vh3d-item-linea">
-                  {p.modelo.nombre}
-                  {p.generico ? ' (sin modelo asignado)' : ''}
+                <span className={`vh3d-item-linea${p.generico ? ' vh3d-item-ref' : ''}`}>
+                  {p.generico && <AlertTriangle size={13} aria-hidden />}
+                  {textoModelo(p)}
                 </span>
                 <span className="vh3d-item-linea">
                   <UserRound size={13} aria-hidden /> {p.u.chofer ?? 'Sin chofer'}
                 </span>
-                <span className="vh3d-item-linea">
-                  {p.excede ? <AlertTriangle size={13} aria-hidden /> : <Package size={13} aria-hidden />}
-                  {p.pct}% de carga · {fmtKg(Number(p.u.carga_kg) || 0)} / {p.capacidad > 0 ? fmtKg(p.capacidad) : 'sin capacidad'}
+                <span className="vh3d-item-linea vh3d-item-carga">
+                  {alerta ? <AlertTriangle size={13} aria-hidden /> : <Package size={13} aria-hidden />}
+                  {textoPct(p)} · {fmtKg(p.carga)} / {p.capacidad > 0 ? fmtKg(p.capacidad) : '—'} · {textoCajas(p.u.cajas)}
                   {p.excede ? ' · Excede la capacidad' : ''}
                 </span>
                 <span className="vh3d-medidor" aria-hidden>
-                  <span style={{ width: `${Math.min(100, p.pct)}%` }} />
+                  <span style={{ width: `${Math.min(100, p.pct ?? 0)}%` }} />
                 </span>
               </>
             )

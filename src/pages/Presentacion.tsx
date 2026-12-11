@@ -5,12 +5,15 @@ import {
 } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  ArrowRight, BarChart3, Boxes, ChevronLeft, ChevronRight, ClipboardCheck, Clock, Database, FileX2,
+  ArrowLeftRight, ArrowRight, BarChart3, Boxes, ChevronLeft, ChevronRight, ClipboardCheck, Clock, Database, FileX2,
   KeyRound, LayoutDashboard, Lock, PackageCheck, PackagePlus, Satellite, School, ServerCog, ShieldCheck,
   TrafficCone, Truck, UserCheck, Users, Weight,
 } from 'lucide-react'
-import { Boton, EtiquetaDemo } from '../components/ui'
+import { Boton, ErrorCaja, EtiquetaDemo } from '../components/ui'
+import { useSesion } from '../lib/session'
 import './Presentacion.css'
+
+const FOLIO_EJEMPLO = 'TR-024'
 
 const Camion3DHero = lazy(() => import('../components/presentacion/Camion3DHero'))
 
@@ -53,6 +56,29 @@ export default function Presentacion() {
   const [reducido, setReducido] = useState(false)
   const toque = useRef<{ x: number; y: number } | null>(null)
   const raiz = useRef<HTMLDivElement>(null)
+  const { sesion, iniciarDemo, cambiarRol } = useSesion()
+  const [abriendo, setAbriendo] = useState(false)
+  const [errorEjemplo, setErrorEjemplo] = useState<string | null>(null)
+  const enCurso = useRef(false)
+
+  // «Ver traspaso de ejemplo»: crea el espacio demo si hace falta, entra como operador y abre TR-024.
+  const verEjemplo = useCallback(async () => {
+    if (enCurso.current) return
+    enCurso.current = true
+    setAbriendo(true)
+    setErrorEjemplo(null)
+    try {
+      let s = sesion
+      if (!s?.iniciada) s = await iniciarDemo()
+      if (s.rol !== 'operador') await cambiarRol('operador')
+      nav(`/traspasos?folio=${encodeURIComponent(FOLIO_EJEMPLO)}`)
+    } catch (e) {
+      setErrorEjemplo(`No se pudo abrir el traspaso de ejemplo: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      enCurso.current = false
+      setAbriendo(false)
+    }
+  }, [sesion, iniciarDemo, cambiarRol, nav])
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -74,10 +100,19 @@ export default function Presentacion() {
               Control de flota, rutas y traspasos de mercancía entre CEDIS y sucursales, en un solo lugar.
             </p>
             <div className="pres-acciones">
-              <Boton tam="lg" icono={<LayoutDashboard size={20} aria-hidden />} onClick={() => nav('/tablero')}>Entrar al tablero</Boton>
+              <Boton
+                tam="lg"
+                icono={<ArrowLeftRight size={20} aria-hidden />}
+                cargando={abriendo}
+                onClick={() => void verEjemplo()}
+              >
+                {abriendo ? 'Preparando demo…' : 'Ver traspaso de ejemplo'}
+              </Boton>
+              <Boton tam="lg" variante="secundario" icono={<LayoutDashboard size={20} aria-hidden />} onClick={() => nav('/tablero')}>Entrar al tablero</Boton>
               <Boton tam="lg" variante="secundario" icono={<Truck size={20} aria-hidden />} onClick={() => nav('/flota')}>Ver flota 3D</Boton>
               <Boton tam="lg" variante="secundario" icono={<Satellite size={20} aria-hidden />} onClick={() => nav('/gps')}>Conectar GPS</Boton>
             </div>
+            {errorEjemplo && <ErrorCaja mensaje={errorEjemplo} onReintentar={() => void verEjemplo()} />}
           </div>
           <div className="pres-portada-3d" role="img" aria-label="Camión de caja seca blanco con franja roja, modelo 3D">
             <Suspense fallback={<div className="pres-3d-espera"><Truck size={72} aria-hidden /></div>}>
@@ -98,7 +133,7 @@ export default function Presentacion() {
             Hora estimada contra hora real de entrega: se sabe qué llegó a tiempo y qué llegó tarde.
           </Punto>
           <Punto icono={<PackageCheck size={28} />} titulo="Inventario exacto">
-            Lo que sale de un almacén entra al otro. Las existencias se mueven con cada entrega confirmada.
+            Lo que sale de un almacén entra al otro. La sucursal registra la recepción del traspaso entregado, aparte de la confirmación del chofer.
           </Punto>
         </ul>
       ),
@@ -202,7 +237,7 @@ export default function Presentacion() {
         </>
       ),
     },
-  ], [nav, reducido])
+  ], [nav, reducido, abriendo, errorEjemplo, verEjemplo])
 
   const total = diapositivas.length
   const ir = useCallback((n: number) => setI(Math.max(0, Math.min(total - 1, n))), [total])

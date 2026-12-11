@@ -327,8 +327,41 @@
   background: var(--rc-rojo);
   color: var(--rc-blanco);
 }
+/* «No cabe» con detalle (medidas / peso libre): varias líneas */
+.ec3-etq--detalle {
+  align-items: flex-start;
+  white-space: normal;
+  width: max-content;
+  max-width: 260px;
+  border-radius: var(--rc-radio-sm);
+  padding: 6px 10px;
+}
+.ec3-etq--detalle svg {
+  margin-top: 1px;
+}
+.ec3-etq-tit {
+  display: block;
+}
+.ec3-etq-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+/* Centro de gravedad */
+.ec3-etq--cg {
+  background: var(--rc-blanco);
+  color: var(--rc-rojo-osc);
+  border: 1px solid var(--rc-rojo-borde);
+  font-size: 12px;
+  padding: 3px 9px;
+}
 
 .ec3-medida {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--rc-blanco) 92%, transparent);
@@ -371,6 +404,22 @@
   margin: 4px 0 0;
   max-width: 46ch;
   font-size: 13.5px;
+}
+/* aviso sobre el lienzo (contexto WebGL perdido) */
+.ec3-aviso--encima {
+  z-index: 28;
+  background: color-mix(in srgb, var(--rc-gris-50) 94%, transparent);
+}
+.ec3-aviso .ec3-btn--borde {
+  margin-top: 10px;
+}
+.ec3-btn--borde {
+  border: 1px solid var(--rc-gris-300);
+  border-radius: var(--rc-radio-sm);
+  background: var(--rc-blanco);
+}
+.ec3-btn--borde:last-child {
+  border-right: 1px solid var(--rc-gris-300);
 }
 
 /* ---------- Pie: leyenda y ayuda ---------- */
@@ -421,6 +470,37 @@
   height: 12px;
   border-radius: 999px;
   border: 1px solid var(--rc-gris-300);
+}
+.ec3-calor svg {
+  flex: none;
+  color: var(--rc-gris-600);
+}
+.ec3-calor-rango {
+  font-weight: 650;
+  color: var(--rc-texto);
+}
+/* Medidas interiores y centro de gravedad (texto, también en móvil) */
+.ec3-datos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--rc-gris-700);
+}
+.ec3-datos li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.ec3-datos svg {
+  flex: none;
+  color: var(--rc-gris-600);
+}
+.ec3-datos strong {
+  color: var(--rc-texto);
 }
 .ec3-ayuda {
   display: flex;
@@ -476,8 +556,18 @@
     right: auto;
     font-size: 12px;
   }
+  /* En Recorrer la lectura ocupa la franja de arriba: el aviso «¿Cabe una más?» baja a la esquina inferior izquierda,
+     junto a la cruceta (nunca se oculta: es la respuesta central del modo Recorrer). */
   .ec3-marco[data-modo='recorrer'] .ec3-prueba {
-    display: none;
+    top: auto;
+    bottom: 10px;
+    left: 10px;
+    right: auto;
+    max-width: calc(100% - 192px);
+    border-radius: var(--rc-radio-sm);
+  }
+  .ec3-hud-ancho {
+    grid-column: 1 / -1;
   }
   .ec3-lectura {
     top: 10px;

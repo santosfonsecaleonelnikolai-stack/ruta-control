@@ -311,6 +311,23 @@
 .inv-folio {
   font-size: 13px;
 }
+a.inv-unidad,
+a.inv-folio {
+  color: var(--rc-rojo-osc);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  border-radius: 4px;
+}
+a.inv-unidad:hover,
+a.inv-folio:hover {
+  color: var(--rc-texto);
+}
+a.inv-unidad:focus-visible,
+a.inv-folio:focus-visible {
+  outline: 2px solid var(--rc-rojo);
+  outline-offset: 2px;
+}
 .inv-ico-tenue {
   color: var(--rc-gris-500);
   vertical-align: -2px;
@@ -373,9 +390,39 @@
   font-weight: 600;
   text-align: right;
 }
+/* Campo + error fuera del <label> (CampoValidado): el error vive en una región aria-live siempre presente. */
+.inv-campo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .inv-campo-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
   color: var(--rc-rojo-osc);
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.35;
+}
+.inv-campo-error:not(:empty) {
+  margin-top: 5px;
+}
+.inv-campo-error svg {
+  flex: none;
+  margin-top: 1px;
+}
+.inv-mayus {
+  text-transform: uppercase;
+}
+.inv-mayus::placeholder {
+  text-transform: none;
+}
+.inv-resultados:focus-visible {
+  outline: 2px solid var(--rc-rojo);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 
 /* ---------- Registrar movimiento ---------- */
@@ -680,4 +727,38 @@
   .inv-previa-num {
     font-size: 26px;
   }
+}
+
+/* ---------- Aviso «cabe en» (catálogo) y recepción incompleta ---------- */
+.inv-cabe {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: 13.5px;
+  color: var(--rc-gris-700);
+}
+.inv-cabe:empty {
+  margin: 0;
+}
+.inv-cabe svg {
+  flex: none;
+  margin-top: 2px;
+}
+.inv-cabe.is-no {
+  padding: 8px 10px;
+  border: 1px solid var(--rc-rojo);
+  border-radius: 8px;
+  background: var(--rc-blanco);
+  color: var(--rc-rojo-osc);
+}
+.rc-aviso.inv-advertencia {
+  border-color: var(--rc-rojo);
+  color: var(--rc-texto);
+}
+.inv-advertencia > svg {
+  color: var(--rc-rojo-osc);
+}
+.inv-advertencia > div {
+  flex: 1;
 }

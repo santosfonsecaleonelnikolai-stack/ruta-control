@@ -2,25 +2,39 @@
 // Convención en METROS: el interior de la caja de carga va de x=0 (pared frontal, junto a la cabina) a x=largo_m (puertas),
 // de y=0 (piso de carga) a y=alto_m, y de z=-ancho_m/2 a z=+ancho_m/2. La cabina queda en x<0 y el suelo en y=-alturaPiso(modelo).
 // Paredes, techo, piso y puertas quedan SIEMPRE por fuera de ese volumen interior.
-import { memo, useEffect, useMemo, useRef } from 'react'
-import type { RefObject } from 'react'
+// El MARCO (postes y largueros) también queda fuera: x∉(0,L) o |z|≥ancho/2 o y≥alto.
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import type { DependencyList, RefObject } from 'react'
 import * as THREE from 'three'
 import { useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { ModeloVehiculo } from '../../lib/api'
+import { fmtKg, fmtNum } from '../../lib/format'
+import { MEDIDAS_VEHICULO, alturaPiso, colorSeguro, disposicion } from './SiluetaVehiculo'
+import type { Disposicion, PerfilCabina } from './SiluetaVehiculo'
+
+// Geometría compartida con la silueta SVG de la galería: vive en SiluetaVehiculo.tsx (no carga three.js) y se reexporta aquí.
+export { alturaPiso, colorSeguro, disposicion }
+export type { Disposicion }
 
 /* ───────────────────────── CONFIG visual (ajustar aquí) ───────────────────────── */
 export const CONFIG = {
-  /** grosor de paredes, techo y puertas de la caja (m) */
-  grosorPared: 0.04,
-  /** grosor del piso de carga, por debajo de y=0 (m) */
-  grosorPiso: 0.06,
-  /** hueco entre la cabina y la caja seca (carrocería 'cabina') */
-  separacionCabina: 0.12,
+  /* Medidas geométricas (grosores, ALTURAS DE PISO, cabina, ruedas, ejes, franja, espejos, faros):
+     se ajustan en MEDIDAS_VEHICULO de ./SiluetaVehiculo.tsx, fuente única del 3D y de la silueta.
+     Aquí solo se leen (CONFIG.alturaPiso, CONFIG.cabina, CONFIG.rueda…). */
+  ...MEDIDAS_VEHICULO,
+  rueda: { ...MEDIDAS_VEHICULO.rueda, segmentos: 28 },
   /** opacidad de paredes/techo/puertas cuando transparente=true */
   opacidadTransparente: 0.16,
-  /** opacidad de franja y rótulos cuando transparente=true */
-  opacidadDetalleTransparente: 0.45,
+  /** modo transparente (ver y acomodar la carga): sin rótulos ni franjas que tapen las cajas */
+  modoTransparente: {
+    /** opacidad de la franja roja de marca (0 = oculta) */
+    opacidadFranja: 0,
+    /** mostrar los rótulos laterales en modo transparente */
+    rotulosLaterales: false,
+    /** opacidad de los rótulos laterales si rotulosLaterales=true */
+    opacidadRotulos: 0.15,
+  },
   /** color de la caja seca en carrocería 'cabina' (null = usa modelo.color) */
   colorCajaSeca: '#f3f3f3' as string | null,
   colores: {
@@ -46,40 +60,36 @@ export const CONFIG = {
   },
   /** emisivo rojo sutil sobre la carrocería cuando seleccionado=true */
   emisivoSeleccion: 0.2,
+  /** opacidad de la plataforma roja en el suelo cuando seleccionado=true */
+  opacidadPlataforma: 0.1,
   puertas: {
     /** apertura máxima (rad) — ~250° abatidas hacia los lados */
     anguloAbierto: (250 * Math.PI) / 180,
     /** velocidad del lerp (1/s): más alto = más rápido */
     velocidad: 3.2,
+    /** paso máximo por cuadro (s): evita saltos tras un rato sin dibujar (frameloop="demand") */
+    dtMax: 1 / 30,
   },
-  rueda: {
-    radio: { van: 0.3, camioneta: 0.38, camion: 0.5 },
-    ancho: { van: 0.2, camioneta: 0.21, camion: 0.27 },
-    segmentos: 28,
+  rotulo: {
+    texto: 'RUTA CONTROL',
+    mostrar: true,
+    /** tamaños de letra en px del lienzo de 1024 px de ancho */
+    tamTitulo: 56,
+    tamCodigo: 104,
+    /** línea de capacidad (prop mostrarCapacidad) */
+    tamCapacidad: 50,
+    prefijoCapacidad: 'Carga útil',
+    sufijoCapacidad: ' (demo)',
+    /** ancho máximo del rótulo lateral (m) y fracción del largo de la caja */
+    anchoMax: 2.8,
+    anchoRel: 0.55,
   },
-  /** carrocería 'van' (alturas sobre el suelo, largos en m) */
-  van: { largoCabina: 1.65, cofre: 0.62, alturaCofre: 1.0, inclinacion: 0.72, despeje: 0.3, ejeDelantero: 0.66, ejeTraseroFrac: 0.6 },
-  /** carrocería 'cabina' por tipo de unidad (alturas sobre el suelo) */
-  cabina: {
-    camioneta: { largo: 2.25, cofre: 0.95, alturaCofre: 1.2, alto: 2.15, inclinacion: 0.5, despeje: 0.48, ejeDelantero: 0.8, ancho: 2.0 },
-    camion: { largo: 2.05, cofre: 0.42, alturaCofre: 1.45, alto: 2.9, inclinacion: 0.3, despeje: 0.6, ejeDelantero: 0.95, ancho: 2.45 },
-  },
-  ejeTraseroFrac: 0.62,
-  separacionTandem: 1.3,
-  /** franja roja de marca: altura del centro como fracción de alto_m y alto de la franja (m) */
-  franja: { alturaRel: 0.3, alto: 0.16 },
-  rotulo: { texto: 'RUTA CONTROL', mostrar: true },
-}
-
-/** Altura del piso de carga sobre el suelo (m). */
-export function alturaPiso(m: ModeloVehiculo): number {
-  return m.carroceria === 'van' ? 0.55 : m.tipo === 'camion' ? 1.05 : 0.8
 }
 
 export interface ModeloVehiculo3DProps {
   modelo: ModeloVehiculo
   codigo: string
-  /** paredes de la caja translúcidas para ver la carga */
+  /** paredes de la caja translúcidas para ver la carga (oculta rótulos laterales y franja; ver CONFIG.modoTransparente) */
   transparente?: boolean
   /** puertas traseras abiertas */
   puertasAbiertas?: boolean
@@ -89,6 +99,9 @@ export interface ModeloVehiculo3DProps {
   sombras?: boolean
   /** rótulos con el código (costados, techo y placas). Default true */
   rotulos?: boolean
+  /** agrega al rótulo (costados y techo) la carga útil y el volumen del modelo. Default false.
+   *  En modo transparente los rótulos laterales se ocultan: ahí la escena debe mostrar la capacidad en su propia UI. */
+  mostrarCapacidad?: boolean
 }
 
 /* ───────────────────────── geometrías compartidas ───────────────────────── */
@@ -106,7 +119,7 @@ const GEO = {
 const std = (color: string, roughness = 0.5, metalness = 0.1, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra })
 
-/** Materiales estáticos compartidos por todas las unidades. */
+/** Materiales estáticos compartidos por todas las unidades (nunca se liberan). */
 const MAT = {
   marco: std(CONFIG.colores.marco, 0.35, 0.6),
   chasis: std(CONFIG.colores.chasis, 0.7, 0.3),
@@ -122,108 +135,48 @@ const MAT = {
   direccional: std(CONFIG.colores.direccional, 0.3, 0.1, { emissive: CONFIG.colores.direccional, emissiveIntensity: 0.35 }),
   lodera: std(CONFIG.colores.lodera, 0.95, 0),
   bisagra: std(CONFIG.colores.bisagra, 0.4, 0.7),
+  piso: std(CONFIG.colores.piso, 0.85, 0.05),
+  contorno: new THREE.LineBasicMaterial({ color: CONFIG.colores.contorno }),
+  plataforma: new THREE.MeshBasicMaterial({ color: CONFIG.colores.marca, transparent: true, opacity: CONFIG.opacidadPlataforma, depthWrite: false }),
 }
 
-/** El verde está prohibido por marca: un color verdoso del catálogo se sustituye por blanco. */
-export function colorSeguro(hex: string | null | undefined, respaldo = '#ffffff'): string {
-  const v = (hex ?? '').trim()
-  if (!/^#?[0-9a-f]{6}$/i.test(v)) return respaldo
-  const c = new THREE.Color(v.startsWith('#') ? v : `#${v}`)
-  const hsl = { h: 0, s: 0, l: 0 }
-  c.getHSL(hsl)
-  const h = hsl.h * 360
-  return h >= 70 && h <= 170 && hsl.s > 0.2 && hsl.l > 0.08 && hsl.l < 0.92 ? respaldo : `#${c.getHexString()}`
+/* ───────────────────────── recursos con liberación segura ───────────────────────── */
+interface Desechable { dispose(): void }
+const esDesechable = (x: unknown): x is Desechable => !!x && typeof (x as { dispose?: unknown }).dispose === 'function'
+/** Libera las geometrías, materiales y texturas que contenga el objeto. */
+function liberarTodo(v: object) {
+  for (const x of Object.values(v)) if (esDesechable(x)) x.dispose()
+}
+const porLiberar = new Map<object, ReturnType<typeof setTimeout>>()
+/**
+ * Crea recursos de three (memoizados por deps) y los libera al cambiar deps o al desmontar.
+ * La liberación se difiere un tick: el desmontaje simulado de <StrictMode> (que R3F replica dentro del Canvas)
+ * vuelve a montar enseguida y la cancela, así nunca se usa un recurso ya liberado.
+ */
+function useRecurso<T extends object>(crear: () => T, deps: DependencyList): T {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const valor = useMemo(crear, deps)
+  useEffect(() => {
+    const pendiente = porLiberar.get(valor)
+    if (pendiente !== undefined) {
+      clearTimeout(pendiente)
+      porLiberar.delete(valor)
+    }
+    return () => {
+      porLiberar.set(valor, setTimeout(() => { porLiberar.delete(valor); liberarTodo(valor) }, 0))
+    }
+  }, [valor])
+  return valor
 }
 
-/* ───────────────────────── disposición paramétrica ───────────────────────── */
-interface Eje { x: number; doble: boolean; delantero: boolean; z: number; zInt: number }
-interface PerfilCabina {
-  xr: number; xf: number; ancho: number; yb: number; yCofre: number; cofre: number; yTecho: number
-  wsBase: [number, number]; wsTop: [number, number]; yCintura: number
-}
-export interface Disposicion {
-  L: number; W: number; H: number; t: number; piso: number; hp: number; gY: number
-  R: number; tw: number; mitadCaja: number; esVan: boolean; esCamion: boolean
-  cab: PerfilCabina; ejes: Eje[]; rielZ: number; rielAlto: number
-  /** caja envolvente exterior (m, coords del vehículo) */
-  xMin: number; xMax: number; yMax: number; mitadMax: number
-}
-
-/** Medidas derivadas (posiciones de cabina, ejes, ruedas, envolvente). Útil para encuadrar cámaras. */
-export function disposicion(m: ModeloVehiculo): Disposicion {
-  const L = Math.max(0.5, Number(m.largo_m) || 0.5)
-  const W = Math.max(0.5, Number(m.ancho_m) || 0.5)
-  const H = Math.max(0.5, Number(m.alto_m) || 0.5)
-  const t = CONFIG.grosorPared
-  const piso = CONFIG.grosorPiso
-  const hp = alturaPiso(m)
-  const gY = -hp
-  const esVan = m.carroceria === 'van'
-  const esCamion = m.tipo === 'camion'
-  const clase = esVan ? 'van' : esCamion ? 'camion' : 'camioneta'
-  const R = esVan
-    ? Math.min(CONFIG.rueda.radio.van, (hp - 0.02) / 2)
-    : Math.min(CONFIG.rueda.radio[clase], (hp - piso - 0.04) / 2)
-  const tw = CONFIG.rueda.ancho[clase]
-  const mitadCaja = W / 2 + t
-
-  let cab: PerfilCabina
-  let ejeDel: number
-  let fracTrasero: number
-  if (esVan) {
-    const c = CONFIG.van
-    const xr = -t
-    const xf = xr - c.largoCabina
-    const yTecho = H + t
-    const wsBase: [number, number] = [xf + c.cofre, gY + c.alturaCofre + 0.12]
-    const yWsTop = Math.min(yTecho - 0.06, wsBase[1] + 1.05)
-    const wsTop: [number, number] = [wsBase[0] + c.inclinacion, yWsTop]
-    cab = { xr, xf, ancho: 2 * mitadCaja, yb: gY + c.despeje, yCofre: gY + c.alturaCofre, cofre: c.cofre, yTecho, wsBase, wsTop, yCintura: wsBase[1] + 0.04 }
-    ejeDel = xf + c.ejeDelantero
-    fracTrasero = c.ejeTraseroFrac
-  } else {
-    const c = CONFIG.cabina[esCamion ? 'camion' : 'camioneta']
-    const xr = -t - CONFIG.separacionCabina
-    const xf = xr - c.largo
-    const ancho = Math.min(2 * mitadCaja, c.ancho)
-    const yTecho = gY + c.alto
-    const wsBase: [number, number] = [xf + c.cofre, gY + c.alturaCofre + 0.06]
-    const wsTop: [number, number] = [wsBase[0] + c.inclinacion, yTecho - 0.08]
-    cab = { xr, xf, ancho, yb: gY + c.despeje, yCofre: gY + c.alturaCofre, cofre: c.cofre, yTecho, wsBase, wsTop, yCintura: wsBase[1] + 0.06 }
-    ejeDel = xf + c.ejeDelantero
-    fracTrasero = CONFIG.ejeTraseroFrac
-  }
-
-  // ejes traseros (3 ejes = doble eje trasero / tándem)
-  const nTras = Math.max(1, Math.round(Number(m.ejes) || 2) - 1)
-  const sep = Math.max(CONFIG.separacionTandem, 2 * R + 0.25)
-  const centro = L * fracTrasero
-  const xs: number[] = []
-  for (let i = 0; i < nTras; i++) xs.push(centro + (i - (nTras - 1) / 2) * sep)
-  const maxX = L + t - R - 0.25
-  const corr = Math.min(0, maxX - xs[xs.length - 1])
-  const doble = !esVan
-  const zSimpleVan = mitadCaja - tw / 2 - 0.02
-  const zExt = mitadCaja - tw / 2
-  const zInt = zExt - tw - 0.025
-  const ejes: Eje[] = [
-    {
-      x: ejeDel, doble: false, delantero: true,
-      z: esVan ? zSimpleVan : cab.ancho / 2 - tw / 2 + 0.03,
-      zInt: esVan ? zSimpleVan : cab.ancho / 2 - tw / 2 + 0.03,
-    },
-    ...xs.map((x) => ({ x: x + corr, doble, delantero: false, z: esVan ? zSimpleVan : zExt, zInt: esVan ? zSimpleVan : zInt })),
-  ]
-
-  return {
-    L, W, H, t, piso, hp, gY, R, tw, mitadCaja, esVan, esCamion, cab, ejes,
-    rielZ: Math.min(0.45, W * 0.22),
-    rielAlto: esCamion ? 0.2 : 0.16,
-    xMin: cab.xf - 0.14,
-    xMax: L + t + 0.16,
-    yMax: Math.max(H + t, cab.yTecho),
-    mitadMax: Math.max(mitadCaja, cab.ancho / 2 + (esCamion ? 0.32 : 0.24)),
-  }
+/** Activa/desactiva transparencia en un material existente (recompila solo si cambia de verdad). */
+function aplicarTransparencia(m: THREE.Material, activa: boolean, opacidad: number, dobleCara: boolean) {
+  const side = activa && dobleCara ? THREE.DoubleSide : THREE.FrontSide
+  if (m.transparent !== activa || m.side !== side) m.needsUpdate = true
+  m.transparent = activa
+  m.opacity = activa ? opacidad : 1
+  m.depthWrite = !activa
+  m.side = side
 }
 
 /** Puntos (x,y) de un arco de salpicadera sobre una rueda, recortado en yTope. */
@@ -317,23 +270,38 @@ function rectRedondeado(ctx: CanvasRenderingContext2D, x: number, y: number, w: 
 
 const FUENTE = 'system-ui, "Segoe UI", Roboto, Arial, sans-serif'
 
-function texturaRotulo(codigo: string) {
-  return texturaCanvas(1024, 224, (ctx) => {
+/** Línea de capacidad del rótulo: carga útil y volumen del modelo, con el formato del proyecto. */
+function lineaCapacidad(m: ModeloVehiculo): string {
+  const R = CONFIG.rotulo
+  const vol = Number(m.volumen_m3) || Number(m.largo_m) * Number(m.ancho_m) * Number(m.alto_m)
+  return `${R.prefijoCapacidad} ${fmtKg(Number(m.capacidad_kg))} · ${fmtNum(Math.round(vol * 10) / 10)} m³${R.sufijoCapacidad}`
+}
+
+/** Rótulo lateral 1024 px de ancho; con `linea` (capacidad) crece a 3 renglones. Devuelve la textura y su relación alto/ancho. */
+function texturaRotulo(codigo: string, linea: string | null) {
+  const R = CONFIG.rotulo
+  const alto = linea ? 300 : 224
+  const tex = texturaCanvas(1024, alto, (ctx) => {
     ctx.fillStyle = 'rgba(255,255,255,0.94)'
-    rectRedondeado(ctx, 4, 4, 1016, 216, 28)
+    rectRedondeado(ctx, 4, 4, 1016, alto - 8, 28)
     ctx.fill()
     ctx.fillStyle = CONFIG.colores.marca
-    rectRedondeado(ctx, 4, 4, 40, 216, 20)
+    rectRedondeado(ctx, 4, 4, 40, alto - 8, 20)
     ctx.fill()
-    ctx.fillRect(24, 4, 20, 216)
+    ctx.fillRect(24, 4, 20, alto - 8)
     ctx.fillStyle = CONFIG.colores.marca
-    ctx.font = `800 56px ${FUENTE}`
+    ctx.font = `800 ${R.tamTitulo}px ${FUENTE}`
     ctx.textBaseline = 'middle'
-    ctx.fillText(CONFIG.rotulo.texto, 78, 66)
+    ctx.fillText(R.texto, 78, 66, 920)
     ctx.fillStyle = CONFIG.colores.textoRotulo
-    ctx.font = `800 104px ${FUENTE}`
+    ctx.font = `800 ${R.tamCodigo}px ${FUENTE}`
     ctx.fillText(codigo.toUpperCase(), 76, 152, 920)
+    if (linea) {
+      ctx.font = `700 ${R.tamCapacidad}px ${FUENTE}`
+      ctx.fillText(linea, 78, 244, 920)
+    }
   })
+  return { tex, aspecto: alto / 1024 }
 }
 
 function texturaPlaca(codigo: string) {
@@ -405,9 +373,9 @@ function Rueda({ x, y, z, R, tw, sh, interior }: { x: number; y: number; z: numb
   )
 }
 
-/** Hoja de puerta trasera abatible. lado=+1 hoja en z>0 (bisagra en +z), lado=-1 en z<0. */
+/** Hoja de puerta trasera abatible. lado=+1 hoja en z>0 (bisagra en +z), lado=-1 en z<0. matFranja=null: sin franja. */
 function HojaPuerta({ d, lado, refGrupo, matPuerta, matFranja, sh }: {
-  d: Disposicion; lado: 1 | -1; refGrupo: RefObject<THREE.Group | null>; matPuerta: THREE.Material; matFranja: THREE.Material; sh: Sombra
+  d: Disposicion; lado: 1 | -1; refGrupo: RefObject<THREE.Group | null>; matPuerta: THREE.Material; matFranja: THREE.Material | null; sh: Sombra
 }) {
   const { L, H, t, mitadCaja } = d
   const anchoHoja = mitadCaja - 0.004
@@ -417,7 +385,7 @@ function HojaPuerta({ d, lado, refGrupo, matPuerta, matFranja, sh }: {
   return (
     <group ref={refGrupo} position={[L + t, 0, lado * mitadCaja]}>
       <Pieza p={[-t / 2, altoHoja / 2, zc]} s={[t, altoHoja, anchoHoja]} m={matPuerta} sh={sh} />
-      <Pieza p={[0.004, yFr, zc]} s={[0.006, CONFIG.franja.alto, anchoHoja]} m={matFranja} />
+      {matFranja && <Pieza p={[0.004, yFr, zc]} s={[0.006, CONFIG.franja.alto, anchoHoja]} m={matFranja} />}
       {/* bisagras */}
       {[0.15, 0.5, 0.85].map((k) => (
         <mesh key={k} geometry={GEO.cilY} material={MAT.bisagra} position={[0.012, altoHoja * k, 0]} scale={[0.022, 0.12, 0.022]} />
@@ -433,81 +401,99 @@ function HojaPuerta({ d, lado, refGrupo, matPuerta, matFranja, sh }: {
 
 /* ───────────────────────── componente ───────────────────────── */
 function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
-  const { modelo, codigo, transparente = false, puertasAbiertas = false, seleccionado = false, onClick } = props
+  const { modelo, codigo, transparente = false, puertasAbiertas = false, seleccionado = false, onClick, mostrarCapacidad = false } = props
   const sombras = props.sombras ?? true
   const rotulos = (props.rotulos ?? true) && CONFIG.rotulo.mostrar
   const d = useMemo(() => disposicion(modelo), [modelo])
   const { L, W, H, t, piso, gY, R, tw, mitadCaja, cab, esVan, esCamion } = d
+  const invalidate = useThree((s) => s.invalidate)
+  const gl = useThree((s) => s.gl)
 
   const colorCuerpo = colorSeguro(modelo.color)
   const colorCaja = esVan ? colorCuerpo : colorSeguro(CONFIG.colorCajaSeca ?? modelo.color)
 
-  /* geometrías dependientes de medidas (memoizadas y liberadas) */
-  const geos = useMemo(() => {
+  /* geometrías dependientes de medidas */
+  const geos = useRecurso(() => {
     const cuerpo = geometriaCuerpo(d)
-    const ventana = geometriaVentanaLateral(cab, cab.xr - 0.14)
+    const ventana = geometriaVentanaLateral(d.cab, d.cab.xr - 0.14)
     const env = new THREE.BoxGeometry(d.xMax - d.xMin + 0.06, d.yMax - d.gY + 0.06, 2 * d.mitadMax + 0.06)
     const contorno = new THREE.EdgesGeometry(env)
     env.dispose()
     return { cuerpo, ventana, contorno }
-  }, [d, cab])
-  useEffect(() => () => { geos.cuerpo.dispose(); geos.ventana.dispose(); geos.contorno.dispose() }, [geos])
+  }, [d])
 
-  /* materiales dinámicos (color del modelo, transparencia, selección) */
-  const mats = useMemo(() => {
-    const em = seleccionado ? { emissive: new THREE.Color(CONFIG.colores.marca), emissiveIntensity: CONFIG.emisivoSeleccion } : {}
-    const transp = transparente
-      ? { transparent: true, opacity: CONFIG.opacidadTransparente, depthWrite: false, side: THREE.DoubleSide }
-      : {}
-    const detalle = transparente ? { transparent: true, opacity: CONFIG.opacidadDetalleTransparente, depthWrite: false } : {}
-    const pisoTex = texturaPiso()
-    if (pisoTex) {
-      pisoTex.wrapS = pisoTex.wrapT = THREE.RepeatWrapping
-      pisoTex.repeat.set(L / 1.2, W / 0.6)
+  /* piso con tablones: solo depende del largo y ancho de la caja (no se rehace al seleccionar) */
+  const pisoSup = useRecurso(() => {
+    const textura = texturaPiso()
+    if (textura) {
+      textura.wrapS = textura.wrapT = THREE.RepeatWrapping
+      textura.repeat.set(L / 1.2, W / 0.6)
     }
-    return {
-      cuerpo: std(colorCuerpo, 0.42, 0.2, em),
-      pared: std(colorCaja, 0.5, esVan ? 0.2 : 0.1, { ...em, ...transp }),
-      marcoCaja: esVan ? std(colorCuerpo, 0.42, 0.2, em) : MAT.marco,
-      franja: std(CONFIG.colores.marca, 0.45, 0.1, detalle),
-      piso: std(CONFIG.colores.piso, 0.85, 0.05),
-      pisoSup: new THREE.MeshStandardMaterial({ map: pisoTex, color: pisoTex ? '#ffffff' : CONFIG.colores.piso, roughness: 0.85, metalness: 0.05 }),
-      contorno: new THREE.LineBasicMaterial({ color: CONFIG.colores.contorno }),
-      plataforma: new THREE.MeshBasicMaterial({ color: CONFIG.colores.marca, transparent: true, opacity: 0.1, depthWrite: false }),
-    }
-  }, [colorCuerpo, colorCaja, transparente, seleccionado, esVan, L, W])
-  useEffect(
-    () => () => {
-      mats.pisoSup.map?.dispose()
-      for (const [k, m] of Object.entries(mats)) if (!(k === 'marcoCaja' && m === MAT.marco)) m.dispose()
-    },
-    [mats],
+    const material = new THREE.MeshStandardMaterial({ map: textura, color: textura ? '#ffffff' : CONFIG.colores.piso, roughness: 0.85, metalness: 0.05 })
+    return { textura, material }
+  }, [L, W])
+
+  /* materiales por color del modelo; selección y transparencia se aplican MUTÁNDOLOS (sin recrearlos ni rehacer texturas) */
+  const mats = useRecurso(
+    () => ({
+      cuerpo: std(colorCuerpo, 0.42, 0.2),
+      pared: std(colorCaja, 0.5, esVan ? 0.2 : 0.1),
+      marcoVan: esVan ? std(colorCuerpo, 0.42, 0.2) : null,
+      franja: std(CONFIG.colores.marca, 0.45, 0.1),
+    }),
+    [colorCuerpo, colorCaja, esVan],
   )
-
-  /* rótulos con el código */
-  const tex = useMemo(() => (rotulos ? { rotulo: texturaRotulo(codigo), placa: texturaPlaca(codigo) } : null), [codigo, rotulos])
-  const matsTex = useMemo(() => {
-    if (!tex) return null
-    const op = transparente ? { transparent: true, opacity: CONFIG.opacidadDetalleTransparente + 0.2, depthWrite: false } : { transparent: true }
-    return {
-      rotulo: tex.rotulo ? new THREE.MeshStandardMaterial({ map: tex.rotulo, roughness: 0.6, ...op }) : null,
-      placa: tex.placa ? new THREE.MeshStandardMaterial({ map: tex.placa, roughness: 0.5, transparent: true }) : null,
+  const marcoCaja = mats.marcoVan ?? MAT.marco
+  useLayoutEffect(() => {
+    const intensidad = seleccionado ? CONFIG.emisivoSeleccion : 0
+    for (const m of [mats.cuerpo, mats.pared, mats.marcoVan]) {
+      if (!m) continue
+      m.emissive.set(CONFIG.colores.marca)
+      m.emissiveIntensity = intensidad
     }
-  }, [tex, transparente])
-  useEffect(() => () => { tex?.rotulo?.dispose(); tex?.placa?.dispose() }, [tex])
-  useEffect(() => () => { matsTex?.rotulo?.dispose(); matsTex?.placa?.dispose() }, [matsTex])
+    aplicarTransparencia(mats.pared, transparente, CONFIG.opacidadTransparente, true)
+    aplicarTransparencia(mats.franja, transparente, CONFIG.modoTransparente.opacidadFranja, false)
+    invalidate()
+  }, [mats, seleccionado, transparente, invalidate])
+
+  /* rótulos con el código (y, si se pide, la capacidad) */
+  const capacidad = mostrarCapacidad ? lineaCapacidad(modelo) : null
+  const rot = useRecurso(() => {
+    if (!rotulos) return { aspecto: 224 / 1024, rotulo: null, placa: null, matRotulo: null, matPlaca: null }
+    const r = texturaRotulo(codigo, capacidad)
+    const placa = texturaPlaca(codigo)
+    return {
+      aspecto: r.aspecto,
+      rotulo: r.tex,
+      placa,
+      matRotulo: r.tex ? new THREE.MeshStandardMaterial({ map: r.tex, roughness: 0.6, transparent: true }) : null,
+      matPlaca: placa ? new THREE.MeshStandardMaterial({ map: placa, roughness: 0.5, transparent: true }) : null,
+    }
+  }, [codigo, rotulos, capacidad])
+  useLayoutEffect(() => {
+    if (!rot.matRotulo) return
+    rot.matRotulo.opacity = transparente ? CONFIG.modoTransparente.opacidadRotulos : 1
+    rot.matRotulo.depthWrite = !transparente
+    invalidate()
+  }, [rot, transparente, invalidate])
 
   /* puertas: lerp suave hacia el ángulo objetivo */
   const hojaIzq = useRef<THREE.Group>(null) // z<0
   const hojaDer = useRef<THREE.Group>(null) // z>0
   const objetivo = puertasAbiertas ? CONFIG.puertas.anguloAbierto : 0
   const angulo = useRef(objetivo)
-  const invalidate = useThree((s) => s.invalidate)
-  useEffect(() => { invalidate() }, [puertasAbiertas, invalidate])
-  useFrame((_, dt) => {
+  /** con frameloop="demand" el primer delta tras un rato sin dibujar trae todo el reposo: ese paso usa un cuadro nominal */
+  const primerPaso = useRef(true)
+  useEffect(() => {
+    primerPaso.current = true
+    invalidate()
+  }, [puertasAbiertas, invalidate])
+  useFrame((_, delta) => {
     const dif = objetivo - angulo.current
     if (Math.abs(dif) > 1e-4) {
-      angulo.current += dif * (1 - Math.exp(-CONFIG.puertas.velocidad * Math.min(dt, 0.1)))
+      const dt = primerPaso.current ? 1 / 60 : Math.min(delta, CONFIG.puertas.dtMax)
+      primerPaso.current = false
+      angulo.current += dif * (1 - Math.exp(-CONFIG.puertas.velocidad * dt))
       if (Math.abs(objetivo - angulo.current) < 2e-3) angulo.current = objetivo
       invalidate()
     }
@@ -515,13 +501,34 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
     if (hojaIzq.current) hojaIzq.current.rotation.y = angulo.current
   })
 
-  /* cursor de mano si es clicable */
-  useEffect(() => () => { if (onClick) document.body.style.cursor = '' }, [onClick])
+  /* cursor de mano si es clicable: sobre el lienzo de este Canvas y solo si este componente lo puso */
+  const cursorPuesto = useRef(false)
+  const ponerCursor = (activo: boolean) => {
+    if (cursorPuesto.current === activo) return
+    cursorPuesto.current = activo
+    gl.domElement.style.cursor = activo ? 'pointer' : ''
+  }
+  const clicable = !!onClick
+  useEffect(() => {
+    if (!clicable && cursorPuesto.current) {
+      cursorPuesto.current = false
+      gl.domElement.style.cursor = ''
+    }
+  }, [clicable, gl])
+  useEffect(
+    () => () => {
+      if (cursorPuesto.current) {
+        cursorPuesto.current = false
+        gl.domElement.style.cursor = ''
+      }
+    },
+    [gl],
+  )
   const eventos = onClick
     ? {
         onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onClick() },
-        onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); document.body.style.cursor = 'pointer' },
-        onPointerOut: () => { document.body.style.cursor = '' },
+        onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); ponerCursor(true) },
+        onPointerOut: () => { ponerCursor(false) },
       }
     : {}
 
@@ -529,50 +536,64 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
   const shPared: Sombra = sombras && !transparente ? { castShadow: true, receiveShadow: true } : {}
   const yFr = H * CONFIG.franja.alturaRel
   const lados = [1, -1] as const
+  /* modo transparente: nada que tape la carga (franja y rótulos según CONFIG.modoTransparente) */
+  const matFranja = !transparente || CONFIG.modoTransparente.opacidadFranja > 0 ? mats.franja : null
+  const rotulosLaterales = !!rot.matRotulo && (!transparente || CONFIG.modoTransparente.rotulosLaterales)
+  const rotuloTecho = !!rot.matRotulo && !transparente
+  /** grosor del marco: sobresale 12 mm por fuera de la pared, nunca hacia el interior */
+  const gMarco = t + 0.012
 
   /* ── caja de carga (común a van y cabina) ── */
   const caja = (
     <group>
       {/* piso de carga: losa opaca + superficie con tablones (siempre visible) */}
-      <Pieza p={[L / 2, -piso / 2, 0]} s={[L + 2 * t, piso, 2 * mitadCaja]} m={mats.piso} sh={shOp} />
-      <mesh geometry={GEO.plano} material={mats.pisoSup} position={[L / 2, 0.0008, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[L, W, 1]} receiveShadow={sombras} />
+      <Pieza p={[L / 2, -piso / 2, 0]} s={[L + 2 * t, piso, 2 * mitadCaja]} m={MAT.piso} sh={shOp} />
+      <mesh geometry={GEO.plano} material={pisoSup.material} position={[L / 2, 0.0008, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[L, W, 1]} receiveShadow={sombras} />
       {/* paredes laterales, frontal y techo (fuera del volumen interior) */}
       {lados.map((k) => (
         <Pieza key={`pl${k}`} p={[(L - t) / 2, H / 2, k * (W / 2 + t / 2)]} s={[L + t, H, t]} m={mats.pared} sh={shPared} />
       ))}
       <Pieza p={[-t / 2, H / 2, 0]} s={[t, H, W]} m={mats.pared} sh={shPared} />
       <Pieza p={[(L - t) / 2, H + t / 2, 0]} s={[L + t, t, 2 * mitadCaja]} m={mats.pared} sh={shPared} />
-      {/* marco: postes y largueros superiores (definen la caja aun en modo transparente) */}
+      {/* marco: postes y largueros (definen la caja aun en modo transparente). Todos con |z|≥W/2, y≥H o x∉(0,L) */}
       {lados.map((k) => (
         <group key={`mc${k}`}>
-          <Pieza p={[-t / 2, (H + t) / 2, k * (mitadCaja - 0.005)]} s={[t + 0.012, H + t, 0.03]} m={mats.marcoCaja} />
-          <Pieza p={[L - 0.025, (H + t) / 2, k * (mitadCaja - t / 2)]} s={[0.05, H + t, t + 0.012]} m={mats.marcoCaja} />
-          <Pieza p={[(L - t) / 2, H + t / 2, k * (mitadCaja - 0.005)]} s={[L + t, t + 0.012, 0.03]} m={mats.marcoCaja} />
-          <Pieza p={[(L - t) / 2, -0.012, k * (mitadCaja + 0.004)]} s={[L + t, 0.03, 0.012]} m={mats.marcoCaja} />
+          {/* poste frontal: z de W/2+0.02 a W/2+0.05 */}
+          <Pieza p={[-t / 2, (H + t) / 2, k * (mitadCaja - 0.005)]} s={[t + 0.012, H + t, 0.03]} m={marcoCaja} />
+          {/* poste trasero: cara interior justo en z=±W/2 */}
+          <Pieza p={[L - 0.025, (H + t) / 2, k * (W / 2 + gMarco / 2)]} s={[0.05, H + t, gMarco]} m={marcoCaja} />
+          {/* larguero superior y zócalo: por fuera de las paredes laterales */}
+          <Pieza p={[(L - t) / 2, H + t / 2, k * (mitadCaja - 0.005)]} s={[L + t, gMarco, 0.03]} m={marcoCaja} />
+          <Pieza p={[(L - t) / 2, -0.012, k * (mitadCaja + 0.004)]} s={[L + t, 0.03, 0.012]} m={marcoCaja} />
         </group>
       ))}
-      <Pieza p={[L - 0.025, H + t / 2 + 0.003, 0]} s={[0.05, t + 0.006, 2 * mitadCaja]} m={mats.marcoCaja} />
-      <Pieza p={[-t / 2, H + t / 2 + 0.003, 0]} s={[t + 0.006, t + 0.006, 2 * mitadCaja]} m={mats.marcoCaja} />
+      {/* cabezales trasero y frontal: por encima del techo interior (y≥H) */}
+      <Pieza p={[L - 0.025, H + t / 2 + 0.003, 0]} s={[0.05, t + 0.006, 2 * mitadCaja]} m={marcoCaja} />
+      <Pieza p={[-t / 2, H + t / 2 + 0.003, 0]} s={[t + 0.006, t + 0.006, 2 * mitadCaja]} m={marcoCaja} />
       {/* franja roja de marca a lo largo de la caja */}
-      {lados.map((k) => (
-        <Pieza key={`fr${k}`} p={[L / 2, yFr, k * (mitadCaja + 0.004)]} s={[L - 0.12, CONFIG.franja.alto, 0.006]} m={mats.franja} />
-      ))}
+      {matFranja &&
+        lados.map((k) => (
+          <Pieza key={`fr${k}`} p={[L / 2, yFr, k * (mitadCaja + 0.004)]} s={[L - 0.12, CONFIG.franja.alto, 0.006]} m={matFranja} />
+        ))}
       {/* puertas traseras de dos hojas */}
-      <HojaPuerta d={d} lado={1} refGrupo={hojaDer} matPuerta={mats.pared} matFranja={mats.franja} sh={shPared} />
-      <HojaPuerta d={d} lado={-1} refGrupo={hojaIzq} matPuerta={mats.pared} matFranja={mats.franja} sh={shPared} />
-      {/* rotulación */}
-      {matsTex?.rotulo && (() => {
-        const ancho = Math.min(L * 0.55, 2.8)
-        const alto = (ancho * 224) / 1024
-        const y = Math.min(H - alto / 2 - 0.08, H * 0.68)
+      <HojaPuerta d={d} lado={1} refGrupo={hojaDer} matPuerta={mats.pared} matFranja={matFranja} sh={shPared} />
+      <HojaPuerta d={d} lado={-1} refGrupo={hojaIzq} matPuerta={mats.pared} matFranja={matFranja} sh={shPared} />
+      {/* rotulación lateral: por encima de la franja */}
+      {rotulosLaterales && rot.matRotulo && (() => {
+        const Ro = CONFIG.rotulo
+        const sobreFranja = yFr + CONFIG.franja.alto / 2 + 0.03
+        const libre = H - 0.08 - sobreFranja
+        const ancho = Math.max(0.2, Math.min(L * Ro.anchoRel, Ro.anchoMax, libre / rot.aspecto))
+        const alto = ancho * rot.aspecto
+        const y = Math.max(sobreFranja + alto / 2, Math.min(H - alto / 2 - 0.08, H * 0.68))
         return lados.map((k) => (
-          <mesh key={`ro${k}`} geometry={GEO.plano} material={matsTex.rotulo!} position={[L * 0.08 + ancho / 2, y, k * (mitadCaja + 0.008)]} rotation={[0, k === 1 ? 0 : Math.PI, 0]} scale={[ancho, alto, 1]} />
+          <mesh key={`ro${k}`} geometry={GEO.plano} material={rot.matRotulo!} position={[L * 0.08 + ancho / 2, y, k * (mitadCaja + 0.008)]} rotation={[0, k === 1 ? 0 : Math.PI, 0]} scale={[ancho, alto, 1]} />
         ))
       })()}
-      {matsTex?.rotulo && !transparente && (() => {
+      {rotuloTecho && rot.matRotulo && (() => {
         const ancho = Math.min(L * 0.7, 3.2, W * 2.2)
         return (
-          <mesh geometry={GEO.plano} material={matsTex.rotulo} position={[L / 2, H + t + 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[ancho, (ancho * 224) / 1024, 1]} />
+          <mesh geometry={GEO.plano} material={rot.matRotulo} position={[L / 2, H + t + 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[ancho, ancho * rot.aspecto, 1]} />
         )
       })()}
     </group>
@@ -601,8 +622,8 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
           <Pieza p={[L + t + (esVan ? 0.105 : 0.025), esVan ? yDefTras : -piso - 0.11, k * (mitadCaja - 0.3)]} s={[0.02, 0.1, 0.1]} m={MAT.direccional} />
         </group>
       ))}
-      {matsTex?.placa && (
-        <mesh geometry={GEO.plano} material={matsTex.placa} position={[L + t + (esVan ? 0.104 : 0.024), esVan ? yDefTras : -piso - 0.11, 0]} rotation={[0, Math.PI / 2, 0]} scale={[0.32, 0.16, 1]} />
+      {rot.matPlaca && (
+        <mesh geometry={GEO.plano} material={rot.matPlaca} position={[L + t + (esVan ? 0.104 : 0.024), esVan ? yDefTras : -piso - 0.11, 0]} rotation={[0, Math.PI / 2, 0]} scale={[0.32, 0.16, 1]} />
       )}
     </group>
   )
@@ -615,11 +636,12 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
   const wsN: [number, number] = [-wsDy / wsLen, wsDx / wsLen]
   const wsOff = 0.034
   const frenteX = cab.xf - 0.02
-  const yFaro = esVan ? cab.yCofre - 0.16 : cab.yb + (cab.yCofre - cab.yb) * 0.35
+  const yFaro = cab.yFaro
   const parrillaY0 = esVan ? cab.yb + 0.24 : cab.yb + 0.22
   const parrillaY1 = cab.yCofre - (esVan ? 0.12 : 0.1)
   const anchoParrilla = cab.ancho * (esVan ? 0.42 : esCamion ? 0.6 : 0.5)
-  const espejoAlto = esCamion ? 0.38 : 0.2
+  const ES = CONFIG.espejo
+  const espejoAlto = ES.alto[esVan ? 'van' : esCamion ? 'camion' : 'camioneta']
   const ejeDel = d.ejes.find((e) => e.delantero)
   // costuras de puerta por encima de la salpicadera; escalón detrás de la rueda delantera
   const yCost0 = Math.max(cab.yb + 0.05, gY + 2 * R + 0.12)
@@ -643,9 +665,9 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
           <Pieza p={[cab.xr - 0.1, yCost0 + altoCost / 2, k * (cab.ancho / 2 + 0.003)]} s={[0.012, altoCost, 0.004]} m={MAT.parrilla} />
           <Pieza p={[cab.xr - 0.32, cab.yCintura - 0.12, k * (cab.ancho / 2 + 0.012)]} s={[0.14, 0.035, 0.02]} m={MAT.cromo} />
           {/* espejo con brazo */}
-          <Pieza p={[xParaInf + 0.06, cab.yCintura + 0.1, k * (cab.ancho / 2 + 0.1)]} s={[0.03, 0.03, 0.2]} m={MAT.chasis} />
-          <Pieza p={[xParaInf + 0.06, cab.yCintura + 0.1 + espejoAlto / 2 - 0.06, k * (cab.ancho / 2 + 0.22)]} s={[0.06, espejoAlto, 0.16]} m={MAT.chasis} sh={shOp} />
-          <Pieza p={[xParaInf + 0.095, cab.yCintura + 0.1 + espejoAlto / 2 - 0.06, k * (cab.ancho / 2 + 0.22)]} s={[0.01, espejoAlto - 0.04, 0.13]} m={MAT.cromo} />
+          <Pieza p={[xParaInf + 0.06, cab.yCintura + 0.1, k * (cab.ancho / 2 + ES.brazo / 2)]} s={[0.03, 0.03, ES.brazo]} m={MAT.chasis} />
+          <Pieza p={[xParaInf + 0.06, cab.yCintura + 0.1 + espejoAlto / 2 - 0.06, k * (cab.ancho / 2 + ES.separacion)]} s={[0.06, espejoAlto, ES.ancho]} m={MAT.chasis} sh={shOp} />
+          <Pieza p={[xParaInf + 0.095, cab.yCintura + 0.1 + espejoAlto / 2 - 0.06, k * (cab.ancho / 2 + ES.separacion)]} s={[0.01, espejoAlto - 0.04, ES.ancho - 0.03]} m={MAT.cromo} />
           {/* faro y direccional */}
           <Pieza p={[frenteX - 0.01, yFaro, k * (cab.ancho / 2 - 0.26)]} s={[0.04, 0.15, 0.3]} m={MAT.faro} />
           <Pieza p={[frenteX - 0.01, yFaro, k * (cab.ancho / 2 - 0.07)]} s={[0.04, 0.15, 0.08]} m={MAT.direccional} />
@@ -665,8 +687,8 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
       ))}
       {/* defensa delantera y placa */}
       <Pieza p={[cab.xf - 0.06, cab.yb + 0.07, 0]} s={[0.12, 0.24, cab.ancho + 0.06]} m={esCamion ? MAT.cromo : MAT.defensa} sh={shOp} />
-      {matsTex?.placa && (
-        <mesh geometry={GEO.plano} material={matsTex.placa} position={[cab.xf - 0.123, cab.yb + 0.07, 0]} rotation={[0, -Math.PI / 2, 0]} scale={[0.3, 0.15, 1]} />
+      {rot.matPlaca && (
+        <mesh geometry={GEO.plano} material={rot.matPlaca} position={[cab.xf - 0.123, cab.yb + 0.07, 0]} rotation={[0, -Math.PI / 2, 0]} scale={[0.3, 0.15, 1]} />
       )}
       {/* luces de gálibo en el techo (camión) */}
       {esCamion &&
@@ -742,8 +764,8 @@ function ModeloVehiculo3D(props: ModeloVehiculo3DProps) {
   const cx = (d.xMin + d.xMax) / 2
   const seleccion = seleccionado && (
     <group>
-      <lineSegments geometry={geos.contorno} material={mats.contorno} position={[cx, (gY + d.yMax) / 2, 0]} />
-      <mesh geometry={GEO.plano} material={mats.plataforma} position={[cx, gY + 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[d.xMax - d.xMin + 0.6, 2 * d.mitadMax + 0.6, 1]} />
+      <lineSegments geometry={geos.contorno} material={MAT.contorno} position={[cx, (gY + d.yMax) / 2, 0]} />
+      <mesh geometry={GEO.plano} material={MAT.plataforma} position={[cx, gY + 0.004, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[d.xMax - d.xMin + 0.6, 2 * d.mitadMax + 0.6, 1]} />
     </group>
   )
 
