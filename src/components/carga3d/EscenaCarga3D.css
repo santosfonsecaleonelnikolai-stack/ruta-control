@@ -294,7 +294,7 @@
 }
 .ec3-tip dl > div {
   display: grid;
-  grid-template-columns: 64px 1fr;
+  grid-template-columns: 72px 1fr;
   gap: 6px;
 }
 .ec3-tip dt {

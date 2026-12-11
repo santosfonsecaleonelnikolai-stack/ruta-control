@@ -123,6 +123,18 @@
   max-width: 46ch;
   font-size: 14px;
 }
+.cg-sin3d-detalle {
+  max-width: 60ch;
+  font-size: 12px;
+  color: var(--rc-gris-700);
+  overflow-wrap: anywhere;
+}
+.cg-sin3d-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
 .cg-escena-pie {
   display: flex;
   flex-direction: column;
@@ -138,37 +150,6 @@
 }
 .cg-nota svg {
   flex: none;
-}
-
-/* Botones segmentados (color de las cajas) */
-.cg-segmentado {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--rc-gris-300);
-  border-radius: 10px;
-  background: var(--rc-gris-50);
-}
-.cg-segmentado button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--rc-gris-700);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.cg-segmentado button[aria-pressed='true'] {
-  background: var(--rc-blanco);
-  color: var(--rc-rojo-osc);
-  box-shadow: 0 1px 2px rgba(23, 23, 23, 0.12), inset 0 0 0 1px var(--rc-rojo-borde);
-}
-.cg-segmentado button:hover:not([aria-pressed='true']) {
-  color: var(--rc-texto);
 }
 
 /* ---------- Banners ---------- */
@@ -580,6 +561,43 @@
   .cg-unidades {
     grid-template-columns: 1fr;
   }
+}
+
+/* Enlace al registro de Inventario dentro de avisos */
+.cg-enlace {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--rc-rojo-osc);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cg-enlace:focus-visible {
+  outline: 2px solid var(--rc-rojo);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Pie del formulario «Subir carga»: botón + motivo visible si no se puede */
+.cg-subir-pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.cg-subir-pie .cg-estado-mal {
+  font-weight: 600;
+}
+.cg-check--confirma {
+  padding: 8px 10px;
+  border: 1px solid var(--rc-rojo-osc);
+  border-radius: 8px;
+  background: var(--rc-blanco);
+  font-weight: 600;
+}
+.cg-aviso-subir {
+  margin-bottom: 10px;
 }
 
 @media (prefers-reduced-motion: reduce) {

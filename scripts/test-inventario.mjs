@@ -241,6 +241,34 @@ function cuadreRegistro(inv) {
   }
   return errores;
 }
+/**
+ * Cuadre sobre la TABLA completa (superusuario, sin el límite de 300 del JSON), en orden de captura (n):
+ * cada existencia_resultante = suma acumulada; Σ cantidades = existencia; el último movimiento = existencia;
+ * ningún movimiento sin fila de existencia.
+ */
+async function cuadreBD(dbx, espacio) {
+  const r = (await dbx.query(`
+    with mv as (
+      select m.sucursal_id, m.producto_id, m.existencia_resultante, m.n,
+             sum(m.cantidad) over (partition by m.sucursal_id, m.producto_id order by m.n) as acumulada,
+             row_number() over (partition by m.sucursal_id, m.producto_id order by m.creado_en desc, m.n desc) as rk
+        from public.movimientos_inventario m where m.espacio_id = $1),
+    errores as (
+      select 'acumulada ' || mv.acumulada || ' ≠ resultante ' || mv.existencia_resultante || ' (n=' || mv.n || ')' as e, mv.sucursal_id, mv.producto_id
+        from mv where mv.acumulada <> mv.existencia_resultante
+      union all
+      select 'último resultante ' || coalesce(mv.existencia_resultante::text, 'sin registro') || ' ≠ existencia ' || ex.existencia, ex.sucursal_id, ex.producto_id
+        from public.existencias ex left join mv on mv.sucursal_id = ex.sucursal_id and mv.producto_id = ex.producto_id and mv.rk = 1
+       where ex.espacio_id = $1 and coalesce(mv.existencia_resultante, 0) <> ex.existencia
+      union all
+      select 'movimiento sin fila de existencia', mv.sucursal_id, mv.producto_id
+        from mv where mv.rk = 1 and not exists (
+          select 1 from public.existencias ex where ex.sucursal_id = mv.sucursal_id and ex.producto_id = mv.producto_id and ex.espacio_id = $1))
+    select pd.sku || '@' || s.nombre || ': ' || e.e as x
+      from errores e join public.productos pd on pd.id = e.producto_id join public.sucursales s on s.id = e.sucursal_id
+     order by 1 limit 10`, [espacio])).rows;
+  return r.map((x) => x.x);
+}
 
 async function catalogo(db) {
   const tablas = (await db.query(`select relname, relkind from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'v', 'm')`)).rows;
@@ -313,10 +341,10 @@ const huella = async (t) =>
   (await db.query(`select md5(coalesce(string_agg(x::text, '|' order by x::text), '')) as h from public."${t}" x`)).rows[0].h;
 
 // Estado compartido entre secciones.
-let u, esp, s0, tab, CEDIS, NAU, T08, V01, tr024, carlos, luis;
+let u, esp, s0, tab, CEDIS, NAU, T08, V01, V03, tr024, carlos, luis;
 let modelos = [];
 let inv0, resumen0, patio0, pT08_0, pV01_0;
-let chico, pesado, voluminoso, otro, espOtro;
+let chico, pesado, voluminoso, largo, otro, espOtro;
 
 /** Foto del estado visible (plan de la unidad + inventario) para verificar que un rechazo no deja cambios parciales. */
 async function foto(uid, codigo) {
@@ -331,9 +359,9 @@ async function foto(uid, codigo) {
     productos: i.productos.map((x) => JSON.stringify(x)).sort(),
   });
 }
-async function rechazoLimpio(uid, codigo, fn, re, msg) {
+async function rechazoLimpio(uid, codigo, fn, re, msg, reNo) {
   const a = await foto(uid, codigo);
-  await debeFallar(fn(), re, msg);
+  await debeFallar(fn(), re, msg, reNo);
   const d = await foto(uid, codigo);
   ok(a === d, `${msg}: sin cambios parciales (líneas, totales, existencias y registro intactos)`);
 }
@@ -354,10 +382,23 @@ async function crearProducto(uid, sku, extra) {
   return p;
 }
 const RE_OPERADOR = /operador/i;
-const RE_PESO = /capacidad|peso|kg|exced|excede|sobrepas|sobrecarg|rebas/i;
-const RE_VOLUMEN = /volumen|m3|m³|cabe|espacio|exced|excede|sobrepas|rebas/i;
+// Peso y volumen con palabras EXCLUSIVAS: cada rechazo exige su regex y que NO coincida la otra.
+const RE_PESO = /\bkg\b|peso|capacidad/i;
+const RE_VOLUMEN = /volumen|m³|\bm3\b|no cabe/i;
+const RE_NO_CABE = /no caben/i;
 const RE_EXISTENCIA = /existencia|insuficiente|suficiente|disponible|inventario|alcanza|stock/i;
 const RE_TRANSITO = /tr[aá]nsito|en ruta|en camino|despachad/i;
+// Cantidades inválidas (0, negativas o fraccionarias: el parámetro es integer).
+const RE_CANTIDAD = /cantidad|mayor que cero|negativ|entero|integer/i;
+const RE_NO_ENCONTRADO = /no encontrad|no existe|no válid|ajen/i;
+const RE_SIN_CAJAS = /sin cajas|al menos una/i;
+const VOL_PESADO = 0.027; // 30 × 30 × 30 cm
+const VOL_VOLUMINOSO = 0.64; // 100 × 80 × 80 cm
+/** Sube la existencia del origen hasta `n` cajas (entrada por la diferencia). */
+async function asegurarExistencia(uid, suc, prod, n) {
+  const ex = existenciaDe(await inventario(uid), suc, prod);
+  if (ex < n) await mover(uid, suc, prod, 'entrada', n - ex, 'Entrada para prueba (demo)');
+}
 
 // =====================================================================
 await seccion('Contrato: RPC nuevas con los nombres exactos de parámetros', async () => {
@@ -382,7 +423,7 @@ await seccion('Catálogo de modelos de vehículo', async () => {
   esp = s0.espacio_id;
   modelos = await rpc(u, 'modelos_vehiculo');
   ok(Array.isArray(modelos) && modelos.length >= 6, `modelos_vehiculo devuelve ≥ 6 modelos (${modelos?.length}: ${modelos?.map((m) => m.id).join(', ')})`);
-  forma(modelos[0], 'ModeloVehiculo', `modelo ${modelos[0]?.id}`);
+  formaLista(modelos, 'ModeloVehiculo', 'modelos_vehiculo()');
   const malos = modelos.filter(
     (m) =>
       !['camion', 'camioneta'].includes(m.tipo) || !['van', 'cabina'].includes(m.carroceria) || ![2, 3].includes(num(m.ejes)) ||
@@ -414,10 +455,11 @@ await seccion('Estado inicial: inventario sembrado, patio y plan de carga de T-0
   inv0 = await inventario(u);
   forma(inv0, 'Inventario', 'inventario()');
   ok(inv0.productos.length >= 3, `inventario sembrado: ${inv0.productos.length} productos, ${inv0.existencias.length} existencias, ${inv0.movimientos.length} movimientos`);
-  forma(inv0.productos[0], 'Producto', `producto ${inv0.productos[0]?.sku}`);
-  forma(inv0.existencias[0], 'Existencia', 'existencia');
-  forma(inv0.sucursales[0], 'Sucursal', 'sucursal');
-  if (inv0.movimientos.length) forma(inv0.movimientos[0], 'MovimientoInventario', 'movimiento');
+  formaLista(inv0.productos, 'Producto', 'inventario.productos');
+  formaLista(inv0.existencias, 'Existencia', 'inventario.existencias');
+  formaLista(inv0.sucursales, 'Sucursal', 'inventario.sucursales');
+  formaLista(inv0.movimientos, 'MovimientoInventario', 'inventario.movimientos');
+  formaLista(inv0.recepciones_pendientes, 'RecepcionPendiente', 'inventario.recepciones_pendientes', { vacia: true });
   ok(inv0.productos.every((p) => p.espacio_id === esp), 'los productos son del espacio propio');
   ok(mismo(inv0.sucursales.map((s) => s.id).sort(), tab.sucursales.map((s) => s.id).sort()), 'inventario lista las 5 sucursales del espacio');
   ok(inv0.existencias.some((e) => e.sucursal_id === CEDIS.id && num(e.existencia) > 0), 'el CEDIS tiene existencias');
@@ -426,17 +468,20 @@ await seccion('Estado inicial: inventario sembrado, patio y plan de carga de T-0
     'los SKU de la carga de TR-024 (ALM-001, LIM-002, HIG-003) existen como productos',
   );
   ok(inv0.productos.some((p) => /\(demo\)/.test(`${p.descripcion} ${p.presentacion ?? ''}`)), 'los productos simulados se rotulan "(demo)"');
-  ok(inv0.movimientos.length <= 300, 'registro limitado a 300 movimientos');
+  const nMovBD = await contar(`select count(*) from public.movimientos_inventario where espacio_id = $1`, [esp]);
+  ok(inv0.movimientos.length === Math.min(300, nMovBD), `inventario() devuelve ${inv0.movimientos.length} de ${nMovBD} movimientos del espacio (tope 300; el tope se prueba aparte)`);
   const fechas = inv0.movimientos.map((m) => Date.parse(m.creado_en));
   ok(fechas.every((f, i) => i === 0 || fechas[i - 1] >= f), 'registro ordenado del más nuevo al más viejo');
   const desc = cuadreRegistro(inv0);
   ok(desc.length === 0, 'registro inicial cuadra: Σ cantidades = existencia y el último resultante coincide', desc.slice(0, 6).join('; '));
+  const descBD = await cuadreBD(db, esp);
+  ok(descBD.length === 0, 'registro inicial cuadra en la tabla completa (suma acumulada por orden de captura)', descBD.join('; '));
   ok(!porFolio(inv0.recepciones_pendientes, 'TR-024'), 'TR-024 (en tránsito) aún no aparece en recepciones pendientes');
   resumen0 = resumenInventario(inv0);
 
   patio0 = await rpc(u, 'patio_flota');
   ok(Array.isArray(patio0) && patio0.length === 4, `patio_flota: ${patio0?.length} unidades`);
-  forma(patio0[0], 'UnidadPatio', `patio ${patio0[0]?.codigo}`);
+  formaLista(patio0, 'UnidadPatio', 'patio_flota()');
   const p08 = patio0.find((x) => x.codigo === 'T-08');
   ok(
     p08?.modelo_id === 'camion-2t' && num(p08.carga_kg) === 1480 && num(p08.cajas) === 24 && p08.chofer === 'Carlos Méndez' && p08.tipo === 'camion',
@@ -450,9 +495,10 @@ await seccion('Estado inicial: inventario sembrado, patio y plan de carga de T-0
   forma(pT08_0.unidad, 'PlanCarga.unidad', 'plan.unidad');
   forma(pT08_0.totales, 'PlanCarga.totales', 'plan.totales');
   if (pT08_0.traspaso) forma(pT08_0.traspaso, 'PlanCarga.traspaso', 'plan.traspaso');
-  forma(pT08_0.lineas[0], 'LineaCarga', 'línea de T-08');
+  formaLista(pT08_0.lineas, 'LineaCarga', 'plan_carga(T-08).lineas');
   forma(pT08_0.modelo, 'ModeloVehiculo', 'plan.modelo');
-  if (pT08_0.disponibles.length) forma(pT08_0.disponibles[0], 'Disponible', 'plan.disponibles[0]');
+  forma(pT08_0.origen, 'Sucursal', 'plan.origen');
+  formaLista(pT08_0.disponibles, 'Disponible', 'plan_carga(T-08).disponibles');
   const t = pT08_0.totales;
   ok(num(t.cajas) === 24 && cerca(num(t.peso_kg), 1480), `plan_carga(T-08): ${t.cajas} cajas y ${t.peso_kg} kg a bordo (esperado 24 y 1480)`);
   ok(
@@ -490,6 +536,7 @@ await seccion('Estado inicial: inventario sembrado, patio y plan de carga de T-0
   );
   pV01_0 = await plan(u, 'V-01');
   ok(pV01_0.unidad.id === V01.id && pV01_0.origen?.id === CEDIS.id, `V-01: origen ${pV01_0.origen?.nombre}, traspaso ${pV01_0.traspaso?.folio ?? 'ninguno'}`);
+  V03 = tab.unidades.find((x) => x.codigo === 'V-03');
   await debeFallar(plan(u, 'NO-EXISTE'), /no encontrad|no existe/i, 'plan_carga de un código inexistente se rechaza');
 });
 
@@ -541,23 +588,75 @@ await seccion('agregar_carga en V-01: descuenta el CEDIS y registra movimiento "
 await seccion('Rechazos de agregar_carga sin cambios parciales', async () => {
   pesado = await crearProducto(u, 'PRB-PESADO', { p_descripcion: 'Caja pesada de prueba (demo)', p_largo_cm: 30, p_ancho_cm: 30, p_alto_cm: 30, p_peso_kg: 100 });
   voluminoso = await crearProducto(u, 'PRB-VOLUMEN', { p_descripcion: 'Caja voluminosa de prueba (demo)', p_largo_cm: 100, p_ancho_cm: 80, p_alto_cm: 80, p_peso_kg: 2, p_max_apilado: 2 });
+  largo = await crearProducto(u, 'PRB-LARGO', { p_descripcion: 'Tubo largo de prueba (demo)', p_largo_cm: 300, p_ancho_cm: 30, p_alto_cm: 30, p_peso_kg: 1 });
   const base = await plan(u, 'V-01');
   const libreKg = num(base.totales.capacidad_kg) - num(base.totales.peso_kg);
+  const libreM3 = num(base.totales.volumen_max_m3) - num(base.totales.volumen_m3);
   const nPeso = Math.floor(libreKg / 100) + 1;
+  // El rechazo debe ser SOLO por peso: el volumen de esas cajas sí cabe.
+  ok(nPeso * VOL_PESADO <= libreM3, `(preparación) ${nPeso} cajas de 100 kg ocupan ${(nPeso * VOL_PESADO).toFixed(3)} m³ ≤ ${libreM3.toFixed(3)} m³ libres`);
   await mover(u, CEDIS.id, pesado.id, 'entrada', nPeso + 5);
   await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, pesado.id, nPeso), RE_PESO,
-    `exceder capacidad: ${nPeso} cajas de 100 kg con ${libreKg} kg libres se rechaza`);
+    `exceder capacidad: ${nPeso} cajas de 100 kg con ${libreKg} kg libres se rechaza (por peso, no por volumen)`, RE_VOLUMEN);
 
-  const libreM3 = num(base.totales.volumen_max_m3) - num(base.totales.volumen_m3);
-  const nVol = Math.floor(libreM3 / 0.64) + 1;
+  const nVol = Math.floor(libreM3 / VOL_VOLUMINOSO) + 1;
+  // El rechazo debe ser SOLO por volumen: el peso de esas cajas sí cabe.
+  ok(nVol * 2 <= libreKg, `(preparación) ${nVol} cajas voluminosas pesan ${nVol * 2} kg ≤ ${libreKg} kg libres`);
   await mover(u, CEDIS.id, voluminoso.id, 'entrada', nVol + 2);
   await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, voluminoso.id, nVol), RE_VOLUMEN,
-    `exceder volumen: ${nVol} cajas de 0.64 m³ (${nVol * 2} kg) con ${libreM3.toFixed(2)} m³ libres se rechaza`);
+    `exceder volumen: ${nVol} cajas de 0.64 m³ (${nVol * 2} kg) con ${libreM3.toFixed(2)} m³ libres se rechaza (por volumen, no por peso)`, RE_PESO);
+
+  // Caja que no cabe físicamente (300 cm) aunque sobren kg y m³.
+  const mV = base.modelo;
+  ok(mV && 300 > num(mV.largo_m) * 100 && 300 > num(mV.ancho_m) * 100, `(preparación) PRB-LARGO (300 cm) no entra en la caja de ${mV?.id} (${mV?.largo_m} × ${mV?.ancho_m} × ${mV?.alto_m} m) en ninguna orientación`);
+  await mover(u, CEDIS.id, largo.id, 'entrada', 3);
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, largo.id, 1), RE_NO_CABE,
+    `una caja de 300 × 30 × 30 cm (1 kg, 0.027 m³) que no cabe en ${mV?.id} se rechaza`);
 
   await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, chico.id, 9), RE_EXISTENCIA, 'existencia insuficiente (9 cajas con 8 en CEDIS) se rechaza');
-  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, chico.id, 0), null, 'agregar 0 cajas se rechaza');
-  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, chico.id, -3), null, 'agregar cantidad negativa se rechaza');
-  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, randomUUID(), 1), /no encontrad|no existe|no válid/i, 'agregar un producto inexistente se rechaza');
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, chico.id, 0), RE_CANTIDAD, 'agregar 0 cajas se rechaza');
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, chico.id, -3), RE_CANTIDAD, 'agregar cantidad negativa se rechaza');
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, chico.id, 1.5), RE_CANTIDAD, 'agregar 1.5 cajas (fracción) se rechaza');
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, randomUUID(), 1), RE_NO_ENCONTRADO, 'agregar un producto inexistente se rechaza');
+  await rechazoLimpio(u, 'V-01', () => agregar(u, randomUUID(), chico.id, 1), RE_NO_ENCONTRADO, 'agregar a una unidad inexistente se rechaza');
+});
+
+// =====================================================================
+await seccion('Límite exacto de peso y volumen: llegar al 100 % se acepta; una caja más se rechaza', async () => {
+  // Peso: 2 cajas que dejan peso_kg == capacidad_kg exacto.
+  const b = await plan(u, 'V-01');
+  const libreKg = Number((num(b.totales.capacidad_kg) - num(b.totales.peso_kg)).toFixed(3));
+  const pesoCaja = libreKg / 2;
+  const exKg = await crearProducto(u, 'PRB-EXACTO-KG', { p_descripcion: 'Caja de peso exacto (demo)', p_peso_kg: pesoCaja });
+  await mover(u, CEDIS.id, exKg.id, 'entrada', 3);
+  const pK = await agregar(u, V01.id, exKg.id, 2);
+  ok(
+    cerca(num(pK.totales.peso_kg), num(pK.totales.capacidad_kg), 0.001) && num(pK.totales.pct_peso) === 100,
+    `2 cajas de ${pesoCaja} kg llenan V-01 al límite: ${pK.totales.peso_kg} de ${pK.totales.capacidad_kg} kg (pct_peso ${pK.totales.pct_peso})`,
+    JSON.stringify(pK.totales),
+  );
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, exKg.id, 1), RE_PESO, 'con la unidad al 100 % de peso, 1 caja más se rechaza', RE_VOLUMEN);
+  const lK = pK.lineas.find((x) => x.producto_id === exKg.id);
+  const pK2 = await quitar(u, lK.id, null);
+  ok(num(pK2.totales.cajas) === num(b.totales.cajas) && cerca(num(pK2.totales.peso_kg), num(b.totales.peso_kg), 0.001), 'bajar la línea completa (el traspaso conserva otra línea) regresa al peso previo');
+
+  // Volumen: 8 cajas de 100 × 80 × h cm que dejan volumen_m3 == volumen_max_m3 exacto.
+  const libreCm3 = Math.round((num(b.totales.volumen_max_m3) - num(b.totales.volumen_m3)) * 1e6);
+  const alto = Number((libreCm3 / (8 * 100 * 80)).toFixed(4));
+  const altoMax = num(b.modelo.alto_m) * 100;
+  if (!ok(alto > 0 && alto <= altoMax && alto * 8 * 100 * 80 === libreCm3, `(preparación) 8 cajas de 100 × 80 × ${alto} cm = ${libreCm3} cm³ libres exactos (alto ≤ ${altoMax} cm)`)) return;
+  const exM3 = await crearProducto(u, 'PRB-EXACTO-M3', { p_descripcion: 'Caja de volumen exacto (demo)', p_largo_cm: 100, p_ancho_cm: 80, p_alto_cm: alto, p_peso_kg: 1 });
+  await mover(u, CEDIS.id, exM3.id, 'entrada', 9);
+  const pV = await agregar(u, V01.id, exM3.id, 8);
+  ok(
+    cerca(num(pV.totales.volumen_m3), num(pV.totales.volumen_max_m3), 0.0005) && num(pV.totales.pct_volumen) === 100,
+    `8 cajas llenan la caja de carga al límite: ${pV.totales.volumen_m3} de ${pV.totales.volumen_max_m3} m³ (pct_volumen ${pV.totales.pct_volumen})`,
+    JSON.stringify(pV.totales),
+  );
+  await rechazoLimpio(u, 'V-01', () => agregar(u, V01.id, exM3.id, 1), RE_VOLUMEN, 'con la caja de carga al 100 % de volumen, 1 caja más se rechaza', RE_PESO);
+  const lV = pV.lineas.find((x) => x.producto_id === exM3.id);
+  const pV2 = await quitar(u, lV.id, null);
+  ok(num(pV2.totales.cajas) === num(b.totales.cajas) && cerca(num(pV2.totales.volumen_m3), num(b.totales.volumen_m3), 0.0005), 'bajar la línea completa regresa al volumen previo');
 });
 
 // =====================================================================

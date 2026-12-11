@@ -35,6 +35,15 @@ const CONFIG = {
     distanciaExtra: 1.2,
     duracionTransicionS: 0.6, // transición entre vistas (0 con prefers-reduced-motion)
   },
+  vistas: {
+    // distancia = medida × factor + extra (m)
+    traseraFactor: 1.5, // × max(ancho, alto), desde las puertas
+    traseraAlto: 0.85, // × alto interior
+    lateralFactor: 0.75, // × largo, desde la pared lateral
+    lateralAlto: 0.7,
+    superiorFactor: 0.75, // × largo, sobre el techo
+    extra: 0.8,
+  },
   orbita: {
     distanciaMin: 0.5,
     distanciaMax: 45,
@@ -198,13 +207,14 @@ function useMenosMovimiento(): boolean {
 
 function posicionVista(id: IdVista, L: number, W: number, A: number): THREE.Vector3 {
   const d = Math.max(L, W, A) * CONFIG.camara.factorDistancia + CONFIG.camara.distanciaExtra
+  const V = CONFIG.vistas
   switch (id) {
     case 'trasera':
-      return new THREE.Vector3(L + d, A * 0.85, W * 0.08)
+      return new THREE.Vector3(L + Math.max(W, A) * V.traseraFactor + V.extra, A * V.traseraAlto, W * 0.08)
     case 'lateral':
-      return new THREE.Vector3(L / 2, A * 0.7, W / 2 + d)
+      return new THREE.Vector3(L / 2, A * V.lateralAlto, W / 2 + L * V.lateralFactor + V.extra)
     case 'superior':
-      return new THREE.Vector3(L / 2, A + d, 0.02)
+      return new THREE.Vector3(L / 2, A + L * V.superiorFactor + V.extra, 0.02)
     default:
       return new THREE.Vector3(L + d * 0.55, A + d * 0.4, W / 2 + d * 0.7)
   }
@@ -383,10 +393,9 @@ function TipCaja({ k, descripcion }: { k: Caja3D; descripcion?: string }) {
         <dl>
           <div><dt>Peso</dt><dd>{fmtKg(c.peso_kg)}</dd></div>
           <div><dt>Medidas</dt><dd>{fmtCm(c.l)} × {fmtCm(c.a)} × {fmtCm(c.h)} cm{c.rotada ? ' (girada)' : ''}</dd></div>
-          <div>
-            <dt>Posición</dt>
-            <dd>{fmtM(c.x / 100)} desde el frente · {fmtM(c.y / 100)} sobre el piso · {fmtM(c.z / 100)} desde la izquierda</dd>
-          </div>
+          <div><dt>Del frente</dt><dd>{fmtM(c.x / 100)} (pared frontal)</dd></div>
+          <div><dt>Del piso</dt><dd>{fmtM(c.y / 100)}</dd></div>
+          <div><dt>De la izq.</dt><dd>{fmtM(c.z / 100)} (pared izquierda)</dd></div>
         </dl>
       </div>
     </Etiqueta>
