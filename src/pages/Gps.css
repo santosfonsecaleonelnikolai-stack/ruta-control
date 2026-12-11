@@ -1,0 +1,30 @@
+.gps { display: grid; gap: 16px; }
+.gps-pasos { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gps-paso {
+  position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 16px;
+  background: var(--rc-blanco); border: 1px solid var(--rc-gris-200); border-radius: var(--rc-radio); box-shadow: var(--rc-sombra);
+}
+.gps-paso-num {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--rc-rojo); color: var(--rc-blanco); font-weight: 700; font-size: 14px;
+}
+.gps-paso-icono { flex: none; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--rc-rojo-claro); color: var(--rc-rojo-osc); }
+.gps-paso-icono svg { width: 18px; height: 18px; }
+.gps-paso h3 { margin: 0 0 4px; font-size: 15px; color: var(--rc-texto); }
+.gps-paso p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--rc-gris-600); }
+.gps-rejilla { display: grid; gap: 16px; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+.gps-datos { margin: 0 0 16px; display: grid; gap: 8px; padding: 12px 14px; border-radius: 10px; background: var(--rc-gris-50); border: 1px solid var(--rc-gris-200); }
+.gps-datos > div { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; flex-wrap: wrap; }
+.gps-datos dt { color: var(--rc-gris-600); }
+.gps-datos dd { margin: 0; font-weight: 600; color: var(--rc-texto); overflow-wrap: anywhere; }
+.gps-dato-error dd { color: var(--rc-rojo-osc); font-weight: 500; }
+.gps-mono { font-family: var(--rc-mono); font-size: 13px; white-space: nowrap; }
+.gps-form { display: grid; gap: 12px; }
+.gps-botones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.gps-unidad { text-align: left; font-weight: 700; white-space: nowrap; }
+.gps-unidad svg, .gps-vel svg { vertical-align: -2px; color: var(--rc-gris-500); }
+.gps-vel { white-space: nowrap; }
+.gps-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 980px) {
+  .gps-pasos, .gps-rejilla { grid-template-columns: 1fr; }
+}

@@ -173,7 +173,9 @@ function Contenido({ d, error, onRecargar }: { d: DetalleUnidad; error: string |
     setErrorChofer(null)
     try {
       await cambiarRol('chofer', choferDestino.id)
-      navigate('/chofer')
+      // Con traspaso pendiente, la vista del chofer abre directo ese folio.
+      const folio = viaje.activo?.chofer_id === choferDestino.id ? viaje.activo.folio : null
+      navigate(folio ? `/chofer?folio=${encodeURIComponent(folio)}` : '/chofer')
     } catch (e) {
       if (montado.current) setErrorChofer(e instanceof Error ? e.message : String(e))
     } finally {

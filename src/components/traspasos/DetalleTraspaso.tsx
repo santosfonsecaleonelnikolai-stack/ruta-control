@@ -53,7 +53,8 @@ export default function DetalleTraspaso({ traspaso: t, onActualizado }: DetalleT
     setError(null)
     try {
       await cambiarRol('chofer', t.chofer_id)
-      navigate('/chofer')
+      // Abre directo este folio en la vista del chofer (si ya se entregó, la lista lo muestra igual).
+      navigate(`/chofer?folio=${encodeURIComponent(t.folio)}`)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setAbriendoChofer(false)

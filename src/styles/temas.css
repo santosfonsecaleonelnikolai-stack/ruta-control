@@ -1,0 +1,146 @@
+/* Temas de Ruta Control · Entrevías.
+   'blanco-rojo' = tokens.css tal cual. 'negativo' = redefinición de TODAS las --rc-*. */
+
+[data-tema='negativo'] {
+  color-scheme: dark;
+
+  /* Marca */
+  --rc-rojo: #e0294a; /* blanco encima: 4.6:1 (AA) */
+  --rc-rojo-osc: #ff8fa3; /* se usa como texto sobre rojo-claro */
+  --rc-rojo-claro: #3a121b;
+  --rc-rojo-borde: #7d2336;
+  --rc-blanco: #202020; /* superficie */
+  --rc-texto: #f5f5f5;
+  --rc-fondo: #111111;
+
+  /* Neutros (escala invertida) */
+  --rc-gris-50: #1a1a1a;
+  --rc-gris-100: #262626;
+  --rc-gris-200: #303030;
+  --rc-gris-300: #444444;
+  --rc-gris-400: #7a7a7a;
+  --rc-gris-500: #a8a8a8;
+  --rc-gris-600: #c6c6c6;
+  --rc-gris-700: #dedede;
+
+  /* Apoyo semántico (sin verde: "ok" va en neutro claro con ícono + texto) */
+  --rc-ambar: #fbbf24;
+  --rc-ambar-claro: #3a2a08;
+  --rc-verde: #ededed;
+  --rc-verde-claro: #2c2c2c;
+
+  --rc-radio: 12px;
+  --rc-radio-sm: 8px;
+  --rc-sombra: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 16px rgba(0, 0, 0, 0.35);
+  --rc-sombra-alta: 0 12px 40px rgba(0, 0, 0, 0.65);
+  --rc-fuente: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --rc-mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace;
+  --rc-sidebar: 232px;
+}
+
+/* Correcciones de colores fijos de app.css en negativo */
+[data-tema='negativo'] a {
+  color: #ff7088;
+}
+[data-tema='negativo'] .rc-logo,
+[data-tema='negativo'] .rc-nav a.active,
+[data-tema='negativo'] .rc-btn--primario,
+[data-tema='negativo'] .rc-chip--rojo {
+  color: #ffffff;
+}
+[data-tema='negativo'] .rc-btn--primario:hover:not(:disabled) {
+  background: #c41230;
+}
+[data-tema='negativo'] .rc-btn--peligro {
+  color: #ff8fa3;
+}
+[data-tema='negativo'] .rc-chip--alerta {
+  border-color: #7c5a10;
+}
+[data-tema='negativo'] .rc-chip--ok {
+  border-color: #5a5a5a;
+}
+[data-tema='negativo'] .rc-modal-fondo {
+  background: rgba(0, 0, 0, 0.7);
+}
+[data-tema='negativo'] .rc-tabla tr:hover td {
+  background: #2a1a1d;
+}
+[data-tema='negativo'] :focus-visible {
+  outline-color: #ff8fa3;
+}
+[data-tema='negativo'] ::selection {
+  background: #e0294a;
+  color: #ffffff;
+}
+
+/* Marca Entrevías en el Layout */
+.rc-marca-ev {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.rc-marca-textos {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+  min-width: 0;
+}
+.rc-marca-empresa {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--rc-rojo);
+}
+[data-tema='negativo'] .rc-marca-empresa {
+  color: #ff8fa3;
+}
+
+/* Interruptor de tema */
+.rc-tema {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--rc-gris-200);
+  border-radius: 999px;
+  background: var(--rc-gris-50);
+}
+.rc-tema button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--rc-gris-600);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rc-tema button:hover {
+  color: var(--rc-texto);
+}
+.rc-tema button[aria-pressed='true'] {
+  background: #c41230;
+  color: #ffffff;
+}
+.rc-tema--compacto button {
+  padding: 4px 8px;
+}
+@media (max-width: 520px) {
+  .rc-tema--compacto .rc-tema-txt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}

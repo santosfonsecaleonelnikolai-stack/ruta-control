@@ -325,3 +325,89 @@
     transition: none;
   }
 }
+
+/* ---------- Barra de acciones visible ---------- */
+.rep-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--rc-borde, #e5e5e5);
+  border-left: 4px solid #c41230;
+  border-radius: 12px;
+}
+.rep-acciones .rc-btn {
+  min-height: 48px;
+  font-weight: 700;
+}
+.rep-acciones-sep {
+  flex: 1 1 12px;
+}
+.rep-ver-unidad {
+  white-space: nowrap;
+  text-decoration: none;
+}
+@media (max-width: 640px) {
+  .rep-acciones .rc-btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+  .rep-acciones-sep {
+    display: none;
+  }
+}
+
+/* ---------- Impresión / PDF: solo el reporte ---------- */
+@media print {
+  .rc-sidebar,
+  .rc-topbar,
+  .rc-nav,
+  .rep-acciones,
+  .rep-atajos,
+  .rep-col-accion,
+  .rep-demo-botones,
+  .rep-vacio-acciones,
+  .rep-pagina .rc-btn {
+    display: none !important;
+  }
+  .rc-app {
+    display: block !important;
+  }
+  .rc-main {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  body {
+    background: #fff !important;
+    color: #171717 !important;
+  }
+  .rep-pagina .rc-tarjeta {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .rep-pagina .rc-tabla-envoltura {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  .rep-pagina .rc-tabla {
+    font-size: 10px;
+    width: 100%;
+  }
+  .rep-pagina .rc-tabla thead {
+    display: table-header-group;
+  }
+  .rep-pagina .rc-tabla tr {
+    break-inside: avoid;
+  }
+  .rep-pagina a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+  @page {
+    size: landscape;
+    margin: 12mm;
+  }
+}

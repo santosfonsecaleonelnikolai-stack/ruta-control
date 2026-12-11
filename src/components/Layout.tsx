@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { ArrowLeftRight, BarChart3, Boxes, LayoutDashboard, Satellite, Database, Home, Package, RotateCcw, Route, Smartphone, Truck, HardDrive } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, Boxes, LayoutDashboard, Satellite, Database, Home, Package, RotateCcw, Route, Smartphone, Truck, HardDrive, Moon, Sun } from 'lucide-react'
 import { useSesion } from '../lib/session'
 import { Boton } from './ui'
+import { useTema } from '../lib/tema'
+import LogoEntrevias from './marca/LogoEntrevias'
 
 const NAV = [
   { to: '/', label: 'Inicio', icono: Home, end: true },
@@ -108,16 +110,47 @@ function Reiniciar() {
   )
 }
 
+/** Marca: monograma Entrevías (según tema) + nombre del producto. */
+function Marca() {
+  const { tema } = useTema()
+  return (
+    <span className="rc-marca-ev">
+      <LogoEntrevias variante={tema === 'negativo' ? 'negativo' : 'color'} conTexto={false} tamano={30} title="" />
+      <span className="rc-marca-textos">
+        <span className="rc-marca-empresa">Entrevías</span>
+        <span className="rc-marca-nombre">Ruta Control</span>
+      </span>
+    </span>
+  )
+}
+
+/** Interruptor de tema: Blanco y rojo / Negativo. */
+export function SelectorTema({ compacto = false }: { compacto?: boolean }) {
+  const { tema, setTema } = useTema()
+  return (
+    <div className={`rc-tema${compacto ? ' rc-tema--compacto' : ''}`} role="group" aria-label="Tema de color">
+      <button type="button" aria-pressed={tema === 'blanco-rojo'} onClick={() => setTema('blanco-rojo')} title="Tema blanco y rojo">
+        <Sun size={14} aria-hidden />
+        <span className="rc-tema-txt">Blanco y rojo</span>
+      </button>
+      <button type="button" aria-pressed={tema === 'negativo'} onClick={() => setTema('negativo')} title="Tema negativo (oscuro)">
+        <Moon size={14} aria-hidden />
+        <span className="rc-tema-txt">Negativo</span>
+      </button>
+    </div>
+  )
+}
+
 export default function Layout() {
   return (
     <div className="rc-app">
       <aside className="rc-sidebar">
-        <NavLink to="/" className="rc-marca" aria-label="Ruta Control, inicio">
-          <span className="rc-logo" aria-hidden>RC</span>
-          <span className="rc-marca-nombre">Ruta Control</span>
+        <NavLink to="/" className="rc-marca" aria-label="Entrevías Ruta Control, inicio">
+          <Marca />
         </NavLink>
         <Nav />
         <div className="rc-sidebar-pie">
+          <SelectorTema />
           <SelectorRol />
           <ModoBadge />
           <Reiniciar />
@@ -125,11 +158,13 @@ export default function Layout() {
       </aside>
       <header className="rc-topbar">
         <div className="rc-fila" style={{ justifyContent: 'space-between' }}>
-          <NavLink to="/" className="rc-marca" style={{ border: 0, padding: 0, margin: 0 }}>
-            <span className="rc-logo" aria-hidden>RC</span>
-            <span className="rc-marca-nombre">Ruta Control</span>
+          <NavLink to="/" className="rc-marca" aria-label="Entrevías Ruta Control, inicio" style={{ border: 0, padding: 0, margin: 0 }}>
+            <Marca />
           </NavLink>
-          <SelectorRol compacto />
+          <div className="rc-fila" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <SelectorTema compacto />
+            <SelectorRol compacto />
+          </div>
         </div>
         <Nav />
       </header>

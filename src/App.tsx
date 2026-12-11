@@ -1,17 +1,29 @@
-import { HashRouter, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { HashRouter, Outlet, Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
+import { Cargando } from './components/ui'
 import { SesionProvider } from './lib/session'
-import Inicio from './pages/Inicio'
-import Flota from './pages/Flota'
-import Camion from './pages/Camion'
-import Rutas from './pages/Rutas'
-import Traspasos from './pages/Traspasos'
-import Chofer from './pages/Chofer'
-import Reportes from './pages/Reportes'
-import Carga from './pages/Carga'
-import Inventario from './pages/Inventario'
 import Presentacion from './pages/Presentacion'
-import Gps from './pages/Gps'
+
+// Cada pantalla se descarga al abrirla: la portada y la vista móvil del chofer cargan rápido.
+const Inicio = lazy(() => import('./pages/Inicio'))
+const Flota = lazy(() => import('./pages/Flota'))
+const Camion = lazy(() => import('./pages/Camion'))
+const Rutas = lazy(() => import('./pages/Rutas'))
+const Traspasos = lazy(() => import('./pages/Traspasos'))
+const Chofer = lazy(() => import('./pages/Chofer'))
+const Reportes = lazy(() => import('./pages/Reportes'))
+const Carga = lazy(() => import('./pages/Carga'))
+const Inventario = lazy(() => import('./pages/Inventario'))
+const Gps = lazy(() => import('./pages/Gps'))
+
+function Pantalla() {
+  return (
+    <Suspense fallback={<Cargando texto="Abriendo pantalla…" />}>
+      <Outlet />
+    </Suspense>
+  )
+}
 
 export default function App() {
   return (
@@ -19,19 +31,21 @@ export default function App() {
       <HashRouter>
         <Routes>
           <Route element={<Layout />}>
-            <Route index element={<Presentacion />} />
-            <Route path="tablero" element={<Inicio />} />
-            <Route path="gps" element={<Gps />} />
-            <Route path="flota" element={<Flota />} />
-            <Route path="flota/:codigo" element={<Camion />} />
-            <Route path="rutas" element={<Rutas />} />
-            <Route path="traspasos" element={<Traspasos />} />
-            <Route path="chofer" element={<Chofer />} />
-            <Route path="reportes" element={<Reportes />} />
-            <Route path="carga" element={<Carga />} />
-            <Route path="carga/:codigo" element={<Carga />} />
-            <Route path="inventario" element={<Inventario />} />
-            <Route path="*" element={<Presentacion />} />
+            <Route element={<Pantalla />}>
+              <Route index element={<Presentacion />} />
+              <Route path="tablero" element={<Inicio />} />
+              <Route path="gps" element={<Gps />} />
+              <Route path="flota" element={<Flota />} />
+              <Route path="flota/:codigo" element={<Camion />} />
+              <Route path="rutas" element={<Rutas />} />
+              <Route path="traspasos" element={<Traspasos />} />
+              <Route path="chofer" element={<Chofer />} />
+              <Route path="reportes" element={<Reportes />} />
+              <Route path="carga" element={<Carga />} />
+              <Route path="carga/:codigo" element={<Carga />} />
+              <Route path="inventario" element={<Inventario />} />
+              <Route path="*" element={<Presentacion />} />
+            </Route>
           </Route>
         </Routes>
       </HashRouter>

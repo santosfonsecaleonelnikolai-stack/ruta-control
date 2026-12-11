@@ -202,7 +202,7 @@ function PanelChofer({ irAlReporte }: { irAlReporte: () => Promise<void> }) {
   const folioParam = params.get('folio')
   const volverA = useRef<string | null>(null)
 
-  // mis_entregas no trae el desglose; se completa con el detalle de la unidad (mismas reglas RLS).
+  // mis_entregas ya trae el desglose; si una base sin actualizar no lo trae, se completa con el detalle de la unidad (mismas reglas RLS).
   // Clave estable: solo se vuelve a consultar si cambian las entregas pendientes o su llegada estimada.
   const faltantes = useMemo(
     () => (data?.entregas ?? []).filter((e) => !e.estimacion && e.estado !== 'entregado' && e.unidad),

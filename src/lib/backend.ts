@@ -8,6 +8,8 @@ export interface Backend {
   usuario(): Promise<string | null>
   entrarAnonimo(): Promise<string>
   salir(): Promise<void>
+  /** Llama una Edge Function (solo existe en Supabase; en local lanza un error claro). */
+  invocar<T>(fn: string, cuerpo?: Record<string, unknown>): Promise<T>
 }
 
 const URL_SB = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -45,6 +47,19 @@ async function crearSupabase(): Promise<Backend> {
     },
     async salir() {
       await sb.auth.signOut()
+    },
+    async invocar<T>(fn: string, cuerpo?: Record<string, unknown>) {
+      const { data, error } = await sb.functions.invoke(fn, { body: cuerpo ?? {} })
+      if (error) {
+        // La función responde { error } con el motivo en español; se prefiere ese texto.
+        let detalle: string | undefined
+        try {
+          const r = (error as { context?: Response }).context
+          detalle = r ? ((await r.clone().json()) as { error?: string }).error : undefined
+        } catch { /* sin cuerpo JSON */ }
+        throw new Error(detalle ?? error.message)
+      }
+      return data as T
     },
   }
 }
@@ -105,6 +120,9 @@ async function crearLocal(): Promise<Backend> {
     },
     async salir() {
       localStorage.removeItem(CLAVE)
+    },
+    async invocar<T>(): Promise<T> {
+      throw new Error("Esta acción requiere conectar Supabase; en modo local no hay servidor.")
     },
   }
 }

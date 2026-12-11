@@ -192,6 +192,13 @@ try {
   // -------------------------------------------------------------------
   seccion('Chofer Carlos confirma TR-024 (idempotente, hora del servidor)');
   await rpc(u, 'cambiar_rol', { p_rol: 'chofer', p_chofer: carlos.id });
+  const m24Antes = porFolio((await rpc(u, 'mis_entregas')).entregas, 'TR-024');
+  ok(
+    m24Antes?.estimacion?.n_semaforos === tr024.estimacion.n_semaforos &&
+      m24Antes.estimacion.min_total === tr024.estimacion.min_total &&
+      Array.isArray(m24Antes.estimacion.escuelas),
+    'mis_entregas de Carlos trae el desglose de TR-024 (semáforos y escuelas) sin otra consulta',
+  );
   const tA = Date.now();
   const c1 = await rpc(u, 'confirmar_entrega', { p_traspaso: tr024.id, p_nota: 'Recibió Juan' });
   const c2 = await rpc(u, 'confirmar_entrega', { p_traspaso: tr024.id });

@@ -1,5 +1,5 @@
 // Primitivas de interfaz compartidas. Estilos en src/styles/app.css (clases rc-*).
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import {
   AlertTriangle, CalendarClock, CheckCircle2, Clock, Loader2, RotateCcw, Timer, Truck, Wrench, X, CircleDot,
 } from 'lucide-react'
@@ -158,21 +158,60 @@ export function Campo({ etiqueta, ayuda, children }: { etiqueta: ReactNode; ayud
   )
 }
 
+const ENFOCABLES =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export function Modal({
   abierto, titulo, onCerrar, children, pie,
 }: { abierto: boolean; titulo: ReactNode; onCerrar: () => void; children: ReactNode; pie?: ReactNode }) {
+  const idTitulo = useId()
+  const caja = useRef<HTMLDivElement>(null)
+  const cerrarRef = useRef(onCerrar)
+  useEffect(() => {
+    cerrarRef.current = onCerrar
+  })
+  // Al abrir: el foco entra al diálogo (si el contenido no lo movió ya), Tab queda atrapado dentro
+  // y Escape cierra. Al cerrar: el foco regresa a donde estaba.
   useEffect(() => {
     if (!abierto) return
-    const f = (e: KeyboardEvent) => e.key === 'Escape' && onCerrar()
+    const previo = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (caja.current && !caja.current.contains(document.activeElement)) caja.current.focus()
+    const f = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        cerrarRef.current()
+        return
+      }
+      const el = caja.current
+      if (e.key !== 'Tab' || !el) return
+      const enfocables = [...el.querySelectorAll<HTMLElement>(ENFOCABLES)].filter((x) => x.getClientRects().length > 0)
+      if (!enfocables.length) {
+        e.preventDefault()
+        return
+      }
+      const primero = enfocables[0]
+      const ultimo = enfocables[enfocables.length - 1]
+      const activo = document.activeElement
+      if (e.shiftKey && (activo === primero || activo === el || !el.contains(activo))) {
+        e.preventDefault()
+        ultimo.focus()
+      } else if (!e.shiftKey && (activo === ultimo || !el.contains(activo))) {
+        e.preventDefault()
+        primero.focus()
+      }
+    }
     window.addEventListener('keydown', f)
-    return () => window.removeEventListener('keydown', f)
-  }, [abierto, onCerrar])
+    return () => {
+      window.removeEventListener('keydown', f)
+      const activo = document.activeElement
+      if (previo?.isConnected && (!activo || activo === document.body)) previo.focus()
+    }
+  }, [abierto])
   if (!abierto) return null
   return (
     <div className="rc-modal-fondo" onMouseDown={(e) => e.target === e.currentTarget && onCerrar()}>
-      <div className="rc-modal" role="dialog" aria-modal="true">
+      <div className="rc-modal" role="dialog" aria-modal="true" aria-labelledby={idTitulo} ref={caja} tabIndex={-1} style={{ outline: 'none' }}>
         <div className="rc-modal-cab">
-          <h2>{titulo}</h2>
+          <h2 id={idTitulo}>{titulo}</h2>
           <Boton variante="fantasma" tam="sm" aria-label="Cerrar" onClick={onCerrar} icono={<X size={16} />} />
         </div>
         <div className="rc-modal-cuerpo">{children}</div>

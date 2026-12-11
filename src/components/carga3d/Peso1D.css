@@ -1,0 +1,606 @@
+/* Vista 1D del peso (prefijo p1d-). Sin verde: estados con ícono + texto.
+   Colores y alturas (--p1d-*) se inyectan desde CONFIG en Peso1D.tsx; aquí solo tokens --rc-*. */
+.p1d {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--rc-blanco);
+  color: var(--rc-texto);
+  border: 1px solid var(--rc-gris-200);
+  border-radius: var(--rc-radio);
+  padding: 16px;
+  min-width: 0;
+}
+
+/* Sin marco propio: explícito (sinMarco) o automático como hijo directo del cuerpo de una <Tarjeta>. */
+.p1d.p1d--plano,
+.rc-tarjeta-cuerpo > .p1d:not(.p1d--marco) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+/* Dentro de una <Tarjeta> la tarjeta ya lleva el título: el título por defecto queda solo para lectores de pantalla. */
+.rc-tarjeta-cuerpo > .p1d--titulo-auto .p1d__titulo {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.p1d__cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.p1d__titulo {
+  font-size: 16px;
+  font-weight: 700;
+}
+.p1d__modelo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--rc-gris-600);
+}
+.p1d__modelo svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Estado */
+.p1d-estado {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--rc-radio-sm);
+  border: 1px solid var(--rc-gris-200);
+  background: var(--rc-gris-50);
+}
+.p1d-estado > svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+}
+.p1d-estado__texto {
+  display: block;
+  font-size: 15px;
+}
+.p1d-estado__detalle {
+  display: block;
+  font-size: 13px;
+  color: var(--rc-gris-600);
+}
+.p1d-estado--normal > svg {
+  color: var(--rc-texto);
+}
+.p1d-estado--cerca {
+  background: var(--rc-ambar-claro);
+  border-color: color-mix(in srgb, var(--p1d-cerca) 40%, transparent);
+}
+.p1d-estado--cerca > svg,
+.p1d-estado--cerca .p1d-estado__texto {
+  color: var(--p1d-cerca);
+}
+.p1d-estado--excede,
+.p1d-estado--nocabe {
+  background: var(--rc-rojo-claro);
+  border-color: var(--rc-rojo-borde);
+}
+.p1d-estado--excede > svg,
+.p1d-estado--excede .p1d-estado__texto,
+.p1d-estado--nocabe > svg,
+.p1d-estado--nocabe .p1d-estado__texto {
+  color: var(--p1d-rojo-osc);
+}
+.p1d-estado--sincap {
+  border-style: dashed;
+  border-color: var(--rc-gris-400);
+}
+.p1d-estado--sincap > svg {
+  color: var(--rc-gris-700);
+}
+
+/* Medidor */
+.p1d-med {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.p1d-med__cab {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+.p1d-med__etq {
+  font-weight: 600;
+}
+.p1d-med__val {
+  color: var(--rc-gris-600);
+  font-variant-numeric: tabular-nums;
+}
+.p1d-med__val strong {
+  color: var(--rc-texto);
+}
+.p1d-pista {
+  position: relative;
+  height: var(--p1d-pista-alto);
+  background: var(--rc-gris-100);
+  border: 1px solid var(--rc-gris-300);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.p1d-pista__zona {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--p1d-rojo) 14%, transparent) 5px 8px
+  );
+}
+.p1d-pista__relleno {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--p1d-relleno);
+  transition: width 0.35s ease;
+}
+.p1d-med--cerca .p1d-pista__relleno {
+  background: var(--p1d-cerca);
+}
+.p1d-pista__exceso {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(-45deg, var(--p1d-rojo) 0 6px, var(--p1d-rojo-osc) 6px 10px);
+  transition: width 0.35s ease, left 0.35s ease;
+}
+/* Sin capacidad registrada: pista completa rayada en gris (no se puede medir contra un máximo). */
+.p1d-pista__sincap {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(-45deg, var(--p1d-sincap) 0 4px, transparent 4px 9px);
+}
+.p1d-pista__marca {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 0;
+  border-left: 2px dashed var(--rc-gris-500);
+  transform: translateX(-1px);
+}
+.p1d-pista__marca--max {
+  border-left: 3px solid var(--rc-texto);
+  transform: translateX(-1.5px);
+}
+.p1d-escala {
+  position: relative;
+  height: 16px;
+  font-size: 11.5px;
+  color: var(--rc-gris-600);
+  font-variant-numeric: tabular-nums;
+}
+.p1d-escala span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.p1d-escala .p1d-escala__ini {
+  transform: none;
+}
+.p1d-escala .p1d-escala__max {
+  font-weight: 700;
+  color: var(--rc-texto);
+}
+
+/* Libre, acomodado y avisos */
+.p1d-libre,
+.p1d-acomodado {
+  margin: 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.p1d-acomodado {
+  margin-top: -6px;
+  font-size: 13px;
+}
+.p1d-libre__k,
+.p1d-acomodado span {
+  color: var(--rc-gris-600);
+}
+.p1d-libre__nota {
+  font-size: 12px;
+  color: var(--rc-gris-500);
+}
+.p1d-aviso {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--p1d-rojo-osc);
+}
+.p1d-aviso svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+.p1d-nota {
+  margin: 0;
+  font-size: 12px;
+  color: var(--rc-gris-500);
+}
+.p1d-vacio {
+  margin: 0;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--rc-gris-600);
+  border: 1px dashed var(--rc-gris-300);
+  border-radius: var(--rc-radio-sm);
+  text-align: center;
+}
+.p1d-vacio svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+  color: var(--p1d-rojo-osc);
+}
+
+/* Distribución longitudinal */
+.p1d-dist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rc-gris-200);
+}
+.p1d-dist__cab,
+.p1d-ejes__cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.p1d-dist h4,
+.p1d-ejes h4 {
+  font-size: 14px;
+  font-weight: 700;
+}
+.p1d-dist__largo {
+  font-size: 12.5px;
+  color: var(--rc-gris-600);
+}
+.p1d-tira-marco {
+  margin-top: 18px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.p1d-tira__ext {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 54px;
+  padding-bottom: 18px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--rc-gris-700);
+}
+.p1d-tira__ext svg {
+  width: 18px;
+  height: 18px;
+}
+.p1d-tira {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  height: var(--p1d-tira-alto);
+  padding: 0 2px;
+  border: 1px solid var(--rc-gris-300);
+  border-radius: 6px;
+  background: var(--rc-gris-50);
+}
+.p1d-tramo {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+  min-width: 0;
+  padding: 16px 0 18px;
+}
+.p1d-tramo__barra {
+  display: block;
+  min-height: 0;
+  background: var(--p1d-tramo);
+  border-radius: 3px 3px 0 0;
+  transition: height 0.35s ease;
+}
+.p1d-tramo--max .p1d-tramo__barra {
+  background: var(--p1d-tramo-max);
+}
+.p1d-tramo__kg {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  right: 0;
+  font-size: 10.5px;
+  text-align: center;
+  color: var(--rc-gris-700);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.p1d-tramo__n {
+  position: absolute;
+  bottom: 2px;
+  left: 0;
+  right: 0;
+  font-size: 10.5px;
+  text-align: center;
+  color: var(--rc-gris-500);
+}
+.p1d-cg {
+  position: absolute;
+  top: -4px;
+  bottom: 16px;
+  width: 0;
+  border-left: 2px solid var(--p1d-rojo);
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+.p1d-cg__etq {
+  position: absolute;
+  top: -14px;
+  left: 0;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--p1d-rojo);
+  color: var(--rc-blanco);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  white-space: nowrap;
+}
+/* CG pegado a la cabina o a las puertas: la etiqueta se alinea hacia dentro de la tira. */
+.p1d-cg--ini .p1d-cg__etq {
+  left: -2px;
+  transform: none;
+}
+.p1d-cg--fin .p1d-cg__etq {
+  left: 0;
+  transform: translateX(-100%);
+}
+.p1d-cg__etq svg {
+  width: 10px;
+  height: 10px;
+}
+.p1d-eje {
+  position: absolute;
+  bottom: -8px;
+  width: 0;
+  pointer-events: none;
+}
+.p1d-eje__rueda {
+  position: absolute;
+  left: -7px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--rc-texto);
+  border: 3px solid var(--rc-gris-300);
+}
+.p1d-tira__leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--rc-gris-600);
+}
+.p1d-tira__leyenda span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.p1d-ley {
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+}
+.p1d-ley--barra {
+  background: var(--p1d-tramo);
+  border-radius: 2px;
+}
+.p1d-ley--cg {
+  width: 2px;
+  height: 12px;
+  background: var(--p1d-rojo);
+}
+.p1d-ley--eje {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rc-texto);
+}
+.p1d-datos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.p1d-datos li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.p1d-datos span {
+  color: var(--rc-gris-600);
+}
+.p1d-datos strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tabla de kilos por tramo (visible, plegable) */
+.p1d-tabla {
+  font-size: 13px;
+}
+.p1d-tabla summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 4px 0;
+  font-weight: 600;
+  color: var(--rc-texto);
+}
+.p1d-tabla summary:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--rc-rojo) 45%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.p1d-tabla table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.p1d-tabla caption {
+  text-align: left;
+  font-size: 12px;
+  color: var(--rc-gris-600);
+  padding-bottom: 4px;
+}
+.p1d-tabla th,
+.p1d-tabla td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--rc-gris-200);
+  text-align: left;
+}
+.p1d-tabla thead th {
+  font-weight: 600;
+  color: var(--rc-gris-600);
+}
+.p1d-tabla td:last-child,
+.p1d-tabla thead th:last-child {
+  text-align: right;
+}
+.p1d-tabla__max th,
+.p1d-tabla__max td {
+  font-weight: 700;
+}
+
+/* Reparto entre ejes */
+.p1d-ejes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--rc-radio-sm);
+  background: var(--rc-gris-50);
+  border: 1px dashed var(--rc-gris-300);
+}
+.p1d-ejes__barra {
+  display: flex;
+  height: var(--p1d-ejes-alto);
+  border-radius: 4px;
+  overflow: hidden;
+  border: 1px solid var(--rc-gris-300);
+}
+.p1d-ejes__del {
+  background: var(--p1d-eje-del);
+  transition: width 0.35s ease;
+}
+.p1d-ejes__tras {
+  background: var(--p1d-eje-tras);
+  transition: width 0.35s ease;
+}
+.p1d-ejes__val {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p1d-pista__relleno,
+  .p1d-pista__exceso,
+  .p1d-tramo__barra,
+  .p1d-ejes__del,
+  .p1d-ejes__tras {
+    transition: none;
+  }
+}
+
+/* Móvil: compacto (los kg por tramo quedan en la tabla plegable) */
+@media (max-width: 900px) {
+  .p1d {
+    padding: 12px;
+    gap: 10px;
+  }
+  .p1d-pista {
+    height: var(--p1d-pista-alto-movil);
+  }
+  .p1d-tira {
+    height: var(--p1d-tira-alto-movil);
+  }
+  .p1d-tira__ext {
+    width: 40px;
+    font-size: 10.5px;
+  }
+  .p1d-tramo__kg {
+    display: none;
+  }
+  .p1d-tramo {
+    padding-top: 6px;
+  }
+  .p1d-libre__nota {
+    display: block;
+  }
+  .p1d-acomodado {
+    margin-top: -2px;
+  }
+}
+@media (max-width: 420px) {
+  .p1d-tira__ext {
+    width: 34px;
+    font-size: 9.5px;
+  }
+  .p1d-tira__ext svg {
+    width: 14px;
+    height: 14px;
+  }
+}

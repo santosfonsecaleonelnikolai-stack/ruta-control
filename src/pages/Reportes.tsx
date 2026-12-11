@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  ArrowRight, CalendarRange, CircleCheck, ClipboardList, Database, Download, FunnelX, HardDrive, Hourglass, Info, Percent,
-  RefreshCw, School, Smartphone, Target, Timer, TrafficCone, TriangleAlert,
+  ArrowRight, CalendarRange, CircleCheck, ClipboardList, Database, Download, Filter, FunnelX, HardDrive, Hourglass, Info, Percent, Printer,
+  RefreshCw, School, Smartphone, Target, Timer, TrafficCone, TriangleAlert, Truck,
 } from 'lucide-react'
 import { RequiereDemo, RequiereRol } from '../components/Guardas'
 import {
@@ -268,6 +268,44 @@ function ReporteGeneral() {
       <span className="sr-only" role="status" aria-live="polite">
         {anuncio}
       </span>
+
+      <div className="rep-acciones" role="toolbar" aria-label="Acciones del reporte">
+        <Boton tam="lg" icono={<RefreshCw size={20} aria-hidden />} cargando={rep.cargando} onClick={actualizar}>
+          Actualizar
+        </Boton>
+        <Boton
+          tam="lg"
+          variante="secundario"
+          icono={<Download size={20} aria-hidden />}
+          disabled={!puedeExportar}
+          title={!puedeExportar ? 'No hay traspasos que descargar con estos filtros' : undefined}
+          onClick={exportar}
+        >
+          Descargar CSV
+        </Boton>
+        <Boton tam="lg" variante="secundario" icono={<Printer size={20} aria-hidden />} onClick={() => window.print()}>
+          Imprimir / PDF
+        </Boton>
+        <span className="rep-acciones-sep" aria-hidden />
+        <Boton
+          tam="lg"
+          variante="secundario"
+          icono={<Filter size={20} aria-hidden />}
+          title="Vuelve a consultar el reporte con los filtros elegidos"
+          onClick={actualizar}
+        >
+          Aplicar filtros
+        </Boton>
+        <Boton
+          tam="lg"
+          variante="fantasma"
+          icono={<FunnelX size={20} aria-hidden />}
+          disabled={!hayFiltros}
+          onClick={limpiar}
+        >
+          Limpiar filtros
+        </Boton>
+      </div>
 
       <div className="rep-fuente">
         {modo === 'supabase' ? (
@@ -759,6 +797,7 @@ function TablaTraspasos({ filas, ahoraMs }: { filas: Traspaso[]; ahoraMs: number
             <th scope="col">Hora real</th>
             <th scope="col">Puntualidad</th>
             <th scope="col">Estado</th>
+            <th scope="col" className="rep-col-accion">Acciones</th>
           </tr>
         </thead>
         <tbody>
@@ -838,6 +877,20 @@ function TablaTraspasos({ filas, ahoraMs }: { filas: Traspaso[]; ahoraMs: number
                 </td>
                 <td>
                   <EstadoChip estado={f.estado} />
+                </td>
+                <td className="rep-col-accion">
+                  {f.unidad ? (
+                    <Link
+                      className="rc-btn rc-btn--secundario rc-btn--sm rep-ver-unidad"
+                      to={`/flota/${encodeURIComponent(f.unidad)}`}
+                      aria-label={`Ver unidad ${f.unidad} del traspaso ${f.folio}`}
+                    >
+                      <Truck size={14} aria-hidden />
+                      Ver unidad
+                    </Link>
+                  ) : (
+                    <span className="rc-muted">Sin unidad</span>
+                  )}
                 </td>
               </tr>
             )

@@ -521,3 +521,14 @@
   background: var(--rc-blanco);
   font-size: 13px;
 }
+
+/* Logo Entrevías (marca EV) */
+.rc-logo-img {
+  display: block;
+  height: 30px;
+  width: auto;
+  flex: none;
+}
+.ini-logo-img {
+  height: 34px;
+}

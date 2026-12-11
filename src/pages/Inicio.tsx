@@ -175,7 +175,7 @@ export default function Inicio() {
       <section className="ini-hero" aria-labelledby="ini-titulo">
         <div className="ini-hero-texto">
           <div className="ini-marca">
-            <span className="rc-logo ini-logo" aria-hidden>RC</span>
+            <img className="rc-logo-img ini-logo-img" src="./logo-ev.svg" alt="" aria-hidden />
             <span className="ini-marca-nombre">Ruta Control</span>
             <span className="ini-marca-sep" aria-hidden>·</span>
             <span className="ini-marca-sub">Logística entre sucursales</span>

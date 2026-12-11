@@ -926,7 +926,10 @@ begin
     'chofer', (select jsonb_build_object('id', c.id, 'nombre', c.nombre, 'telefono', c.telefono)
                from public.choferes c where c.id = v_chofer),
     'entregas', coalesce((
-      select jsonb_agg(to_jsonb(v) order by (v.estado = 'entregado'), v.compromiso nulls last, v.folio)
+      select jsonb_agg(
+               to_jsonb(v) || jsonb_build_object('estimacion',
+                 (select es.detalle from public.estimaciones es where es.traspaso_id = v.id order by es.calculada_en desc limit 1))
+               order by (v.estado = 'entregado'), v.compromiso nulls last, v.folio)
       from public.v_traspasos v where v.chofer_id = v_chofer and v.espacio_id = public.mi_espacio()), '[]'::jsonb));
 end $$;
 
