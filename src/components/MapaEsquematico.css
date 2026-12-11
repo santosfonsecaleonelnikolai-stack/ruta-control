@@ -1,0 +1,641 @@
+/* Mapa esquemático (SVG puro). Prefijo de clases: .mpa-* */
+.mpa {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--rc-radio, 12px);
+  border: 1px solid var(--rc-gris-200, #e5e5e5);
+  background: var(--rc-fondo, #fafafa);
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* Foco visible del mapa: anillo rojo sólido por dentro (no lo recorta el overflow de un contenedor padre). */
+.mpa::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--rc-rojo, #c41230);
+  pointer-events: none;
+  opacity: 0;
+}
+.mpa:has(.mpa-svg:focus-visible)::after {
+  opacity: 1;
+}
+
+.mpa-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* Un dedo desplaza la página; dos dedos mueven y acercan el mapa (gestionado en JS). */
+  touch-action: pan-x pan-y;
+  cursor: grab;
+  outline: none;
+  font-family: var(--rc-fuente, system-ui, sans-serif);
+}
+.mpa-svg--clic {
+  cursor: crosshair;
+}
+.mpa-svg--arrastrando,
+.mpa-svg--arrastrando * {
+  cursor: grabbing !important;
+}
+.mpa-svg:focus-visible {
+  outline: none;
+}
+
+/* ---------- Fondo ---------- */
+.mpa-fondo {
+  fill: var(--rc-fondo, #fafafa);
+}
+.mpa-trama {
+  fill: none;
+  stroke: #efefef;
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+  pointer-events: none;
+}
+.mpa-trama--mayor {
+  stroke: #e7e7e7;
+}
+.mpa-zonas,
+.mpa-vias,
+.mpa-escuelas-zonas {
+  pointer-events: none;
+}
+.mpa-zona {
+  fill: #bdbdbd;
+  font-weight: 750;
+  letter-spacing: 0.2em;
+  paint-order: stroke;
+  stroke: var(--rc-fondo, #fafafa);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.mpa-via-borde {
+  fill: none;
+  stroke: #dedede;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mpa-via {
+  fill: none;
+  stroke: #ffffff;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mpa-via-nombre {
+  fill: #8f8f8f;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+/* ---------- Zonas escolares ---------- */
+.mpa-escuela-zona {
+  fill: var(--rc-ambar, #b45309);
+  fill-opacity: 0.1;
+  stroke: var(--rc-ambar, #b45309);
+  stroke-opacity: 0.75;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+.mpa-escuela-zona--dest {
+  fill-opacity: 0.18;
+  stroke-width: 2;
+  stroke-opacity: 1;
+}
+.mpa-escuela-zona--horario {
+  fill-opacity: 0.17;
+  stroke-opacity: 1;
+}
+.mpa-escuela-zona--off {
+  fill: var(--rc-gris-400, #a3a3a3);
+  fill-opacity: 0.07;
+  stroke: var(--rc-gris-400, #a3a3a3);
+}
+.mpa-escuela-insignia {
+  fill: #ffffff;
+  stroke: var(--rc-ambar, #b45309);
+  stroke-width: 1.75;
+}
+.mpa-icono-escuela {
+  color: var(--rc-ambar, #b45309);
+}
+.mpa-escuela--off {
+  opacity: 0.85;
+}
+.mpa-escuela--off .mpa-escuela-insignia {
+  stroke: var(--rc-gris-400, #a3a3a3);
+}
+.mpa-escuela--off .mpa-icono-escuela {
+  color: var(--rc-gris-500, #737373);
+}
+.mpa-escuela--dest .mpa-escuela-insignia {
+  fill: var(--rc-ambar-claro, #fef3c7);
+  stroke-width: 2.25;
+}
+.mpa-escuela--sel .mpa-escuela-insignia {
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 2.75;
+}
+
+/* ---------- Rutas ---------- */
+.mpa-linea-casco,
+.mpa-linea-trazo,
+.mpa-linea-foco,
+.mpa-flujo,
+.mpa-linea-hit {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mpa-linea-casco {
+  stroke: #ffffff;
+  stroke-width: 8;
+  opacity: 0.92;
+}
+.mpa-linea-trazo {
+  stroke: var(--rc-gris-700, #404040);
+  stroke-width: 4;
+  transition: stroke-width 0.15s ease;
+}
+.mpa-linea--programada .mpa-linea-trazo {
+  stroke: var(--rc-gris-500, #737373);
+  stroke-dasharray: 1 8;
+  stroke-width: 4.5;
+}
+.mpa-linea--programada .mpa-linea-casco {
+  opacity: 0.6;
+}
+.mpa-linea--sel .mpa-linea-casco {
+  stroke-width: 11;
+  opacity: 1;
+}
+.mpa-linea--sel .mpa-linea-trazo {
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 6;
+}
+.mpa-linea--sel.mpa-linea--programada .mpa-linea-trazo {
+  stroke-dasharray: 10 8;
+  stroke-width: 5.5;
+}
+.mpa-linea.mpa-sel:hover .mpa-linea-trazo {
+  stroke-width: 6;
+}
+.mpa-linea--sel.mpa-sel:hover .mpa-linea-trazo {
+  stroke-width: 7.5;
+}
+.mpa-linea-hit {
+  stroke: transparent;
+  stroke-width: 20;
+  pointer-events: stroke;
+}
+.mpa-linea-foco {
+  display: none;
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 16;
+}
+.mpa-sel:focus-visible .mpa-linea-foco {
+  display: inline;
+}
+.mpa-flujo {
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-dasharray: 1.5 14;
+  opacity: 0.9;
+  pointer-events: none;
+  animation: mpa-fluir 1.1s linear infinite;
+}
+@keyframes mpa-fluir {
+  to {
+    stroke-dashoffset: -15.5;
+  }
+}
+.mpa-flecha {
+  fill: var(--rc-gris-700, #404040);
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.mpa-linea--programada .mpa-flecha {
+  fill: var(--rc-gris-500, #737373);
+}
+.mpa-linea--sel .mpa-flecha {
+  fill: var(--rc-rojo, #c41230);
+}
+
+/* ---------- Semáforos ---------- */
+.mpa-semaforo-caja {
+  fill: #262626;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+.mpa-luz {
+  fill: #5c5c5c;
+}
+.mpa-luz--roja {
+  fill: #ff3b52;
+}
+.mpa-semaforo--off {
+  opacity: 0.85;
+}
+.mpa-semaforo--off .mpa-luz--roja {
+  fill: #5c5c5c;
+}
+.mpa-semaforo-halo {
+  fill: color-mix(in srgb, var(--rc-rojo, #c41230) 14%, transparent);
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 1.5;
+}
+.mpa-semaforo--sel .mpa-semaforo-halo {
+  stroke-width: 2.5;
+}
+.mpa-semaforo.mpa-sel:hover .mpa-semaforo-caja {
+  stroke: var(--rc-rojo, #c41230);
+}
+
+/* Inactivo: además del gris, una diagonal tachada (estado con forma, no solo color). */
+.mpa-tachado path {
+  fill: none;
+  stroke-linecap: round;
+}
+.mpa-tachado-casco {
+  stroke: #ffffff;
+  stroke-width: 5;
+}
+.mpa-tachado-trazo {
+  stroke: var(--rc-texto, #171717);
+  stroke-width: 2.25;
+}
+
+/* Zona escolar en horario: reloj ámbar en la insignia. */
+.mpa-reloj circle {
+  fill: var(--rc-ambar, #b45309);
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+.mpa-reloj-icono {
+  color: #ffffff;
+}
+
+/* ---------- Marcadores ---------- */
+.mpa-hit {
+  fill: transparent;
+}
+.mpa-sel {
+  cursor: pointer;
+  outline: none;
+}
+.mpa-icono {
+  color: var(--rc-texto, #171717);
+}
+.mpa-cuerpo {
+  transition: transform 0.15s ease;
+}
+.mpa-m.mpa-sel:hover .mpa-cuerpo {
+  transform: translateY(-2px);
+}
+.mpa-suelo {
+  fill: rgba(23, 23, 23, 0.2);
+}
+.mpa-pin-forma {
+  fill: #ffffff;
+  stroke: var(--rc-gris-600, #525252);
+  stroke-width: 1.5;
+}
+.mpa-m--cedis .mpa-pin-forma {
+  fill: var(--rc-texto, #171717);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+.mpa-m--cedis .mpa-icono {
+  color: #ffffff;
+}
+.mpa-unidad-cuerpo {
+  fill: var(--rc-texto, #171717);
+  stroke: #ffffff;
+  stroke-width: 2.5;
+}
+.mpa-m--unidad .mpa-icono {
+  color: #ffffff;
+}
+.mpa-parada-punto {
+  fill: #ffffff;
+  stroke: var(--rc-gris-700, #404040);
+  stroke-width: 2.5;
+}
+.mpa-parada-centro {
+  fill: var(--rc-gris-700, #404040);
+}
+.mpa-parada-num {
+  fill: var(--rc-texto, #171717);
+  font-size: 9.5px;
+  font-weight: 750;
+  pointer-events: none;
+}
+.mpa-m--dest.mpa-m--parada .mpa-parada-num {
+  fill: var(--rc-rojo, #c41230);
+}
+.mpa-m--parada .mpa-icono {
+  color: var(--rc-gris-600, #525252);
+}
+
+/* Destacado: rojo */
+.mpa-m--dest .mpa-pin-forma,
+.mpa-m--dest .mpa-unidad-cuerpo {
+  fill: var(--rc-rojo, #c41230);
+  stroke: #ffffff;
+  stroke-width: 2;
+}
+.mpa-m--dest .mpa-icono {
+  color: #ffffff;
+}
+.mpa-m--dest.mpa-m--parada .mpa-parada-punto {
+  stroke: var(--rc-rojo, #c41230);
+}
+.mpa-m--dest.mpa-m--parada .mpa-parada-centro {
+  fill: var(--rc-rojo, #c41230);
+}
+.mpa-m--dest.mpa-m--parada .mpa-icono {
+  color: var(--rc-rojo, #c41230);
+}
+
+/* Completado: atenuado */
+.mpa-m--hecho {
+  opacity: 0.55;
+}
+.mpa-m--hecho.mpa-m--parada .mpa-parada-punto {
+  fill: var(--rc-gris-100, #efefef);
+  stroke: var(--rc-gris-500, #737373);
+}
+
+.mpa-anillo {
+  fill: none;
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 2.5;
+}
+.mpa-pulso {
+  fill: var(--rc-rojo, #c41230);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mpa-pulso 1.8s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes mpa-pulso {
+  from {
+    transform: scale(1);
+    opacity: 0.38;
+  }
+  to {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+.mpa-foco {
+  display: none;
+  fill: none;
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
+.mpa-sel:focus-visible .mpa-foco {
+  display: inline;
+}
+
+/* ---------- Rótulos (píldoras blancas) ---------- */
+.mpa-etq rect,
+.mpa-ruta-etq rect {
+  fill: #ffffff;
+  stroke: var(--rc-gris-200, #e5e5e5);
+  stroke-width: 1;
+}
+.mpa-etq text {
+  fill: var(--rc-texto, #171717);
+  font-size: 12px;
+  font-weight: 650;
+}
+.mpa-etq--dest rect {
+  stroke: var(--rc-rojo-borde, #f3b7c2);
+}
+.mpa-etq--dest text {
+  fill: var(--rc-rojo-osc, #9b0e26);
+}
+.mpa-etq--escuela rect {
+  fill: var(--rc-ambar-claro, #fef3c7);
+  stroke: #fcd34d;
+}
+.mpa-etq--escuela text {
+  fill: var(--rc-ambar, #b45309);
+}
+.mpa-etq--hecho text {
+  fill: var(--rc-gris-500, #737373);
+}
+.mpa-etq--sel rect {
+  fill: var(--rc-rojo, #c41230);
+  stroke: var(--rc-rojo, #c41230);
+}
+.mpa-etq--sel text {
+  fill: #ffffff;
+}
+.mpa-ruta-etq text {
+  fill: var(--rc-gris-700, #404040);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+.mpa-ruta-etq--sel rect {
+  fill: var(--rc-rojo, #c41230);
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+.mpa-ruta-etq--sel text {
+  fill: #ffffff;
+}
+/* Rótulo emergente (ratón encima o foco): nombre completo de un rótulo oculto o recortado. */
+.mpa-etq--emergente rect {
+  stroke: var(--rc-gris-400, #a3a3a3);
+}
+.mpa-etq--emergente {
+  pointer-events: none;
+}
+
+/* ---------- Mira para elegir el centro con teclado ---------- */
+.mpa-mira {
+  display: none;
+  pointer-events: none;
+}
+.mpa-svg--clic:focus-visible .mpa-mira {
+  display: inline;
+}
+.mpa-mira-casco,
+.mpa-mira-trazo {
+  fill: none;
+  stroke-linecap: round;
+}
+.mpa-mira-casco {
+  stroke: #ffffff;
+  stroke-width: 5;
+}
+.mpa-mira-trazo {
+  stroke: var(--rc-rojo, #c41230);
+  stroke-width: 2.25;
+}
+.mpa-mira-texto {
+  fill: var(--rc-rojo-osc, #9b0e26);
+  font-size: 12px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+/* ---------- Escala ---------- */
+.mpa-escala {
+  pointer-events: none;
+}
+.mpa-escala-fondo {
+  fill: rgba(255, 255, 255, 0.88);
+}
+.mpa-escala text {
+  fill: var(--rc-gris-600, #525252);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+.mpa-escala-barra {
+  fill: none;
+  stroke: var(--rc-gris-700, #404040);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+
+/* ---------- Superposiciones HTML ---------- */
+.mpa-insignia {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(23, 23, 23, 0.06), 0 2px 8px rgba(23, 23, 23, 0.06);
+}
+.mpa-controles {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 1px solid var(--rc-gris-200, #e5e5e5);
+  border-radius: 10px;
+  box-shadow: var(--rc-sombra);
+  overflow: hidden;
+}
+.mpa-ctrl {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: #ffffff;
+  color: var(--rc-texto, #171717);
+  cursor: pointer;
+}
+.mpa-ctrl + .mpa-ctrl {
+  border-top: 1px solid var(--rc-gris-200, #e5e5e5);
+}
+.mpa-ctrl:hover:not(:disabled) {
+  background: var(--rc-rojo-claro, #fde8ec);
+  color: var(--rc-rojo, #c41230);
+}
+.mpa-ctrl:disabled {
+  color: var(--rc-gris-400, #a3a3a3);
+  cursor: not-allowed;
+}
+.mpa-ctrl:focus-visible {
+  outline: 2px solid var(--rc-rojo, #c41230);
+  outline-offset: -4px;
+}
+/* Pantallas táctiles: objetivos de 44 px. */
+@media (pointer: coarse) {
+  .mpa-ctrl {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* Aviso breve: «Usa dos dedos…» / «Usa Ctrl + rueda…» */
+.mpa-aviso {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 32px);
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(23, 23, 23, 0.86);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  pointer-events: none;
+  animation: mpa-aparecer 0.15s ease-out;
+}
+@keyframes mpa-aparecer {
+  from {
+    opacity: 0;
+  }
+}
+.mpa-leyenda {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  max-width: min(360px, calc(100% - 150px));
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--rc-gris-200, #e5e5e5);
+  border-radius: 10px;
+  box-shadow: var(--rc-sombra);
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--rc-texto, #171717);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Mapa angosto (≤ 520 px de ANCHO DEL MAPA, medido en el componente; sirve igual en celular que en una
+   columna lateral estrecha): la leyenda ocupa todo el ancho abajo y la escala se recoloca encima de ella. */
+.mpa--angosto .mpa-leyenda {
+  left: 10px;
+  max-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mpa-flujo {
+    animation: none;
+    display: none;
+  }
+  .mpa-pulso {
+    animation: none;
+    display: none;
+  }
+  .mpa-aviso {
+    animation: none;
+  }
+  .mpa-cuerpo,
+  .mpa-linea-trazo {
+    transition: none;
+  }
+}

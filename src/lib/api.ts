@@ -209,3 +209,120 @@ export const api = {
   simularEstimacion: (rutaId: string, salidaIso: string) =>
     call<Estimacion>('simular_estimacion', { p_ruta: rutaId, p_salida: salidaIso }),
 }
+
+// =====================================================================
+// Flota 3D, plan de carga e inventario (migración 20261210010000_flota3d_inventario.sql)
+// Unidades: dimensiones del vehículo en METROS; productos/cajas en CENTÍMETROS y KG por caja.
+// =====================================================================
+
+/** Modelo de vehículo del catálogo (modelado en 3D de forma paramétrica). Catálogo global, igual para todos. */
+export interface ModeloVehiculo {
+  id: string // p. ej. 'van-compacta', 'van-carga', 'camioneta-35', 'rigido-2t', 'rabon', 'torton'
+  nombre: string
+  tipo: TipoUnidad
+  descripcion: string
+  capacidad_kg: number // carga útil máxima
+  largo_m: number // caja de carga INTERIOR
+  ancho_m: number
+  alto_m: number
+  volumen_m3: number
+  carroceria: 'van' | 'cabina' // van = cuerpo integrado; cabina = cabina separada + caja seca
+  ejes: number // 2 o 3
+  color: string // color de carrocería (hex)
+}
+
+/** Producto del inventario. Dimensiones y peso son POR CAJA. */
+export interface Producto {
+  id: string; espacio_id: string; sku: string; descripcion: string; presentacion: string | null
+  largo_cm: number; ancho_cm: number; alto_cm: number; peso_kg: number
+  apilable: boolean
+  max_apilado: number // máximo de cajas en una columna
+  color: string | null // color de la caja en 3D
+}
+export interface Existencia { sucursal_id: string; producto_id: string; existencia: number; minimo: number }
+export type TipoMovimiento = 'entrada' | 'salida' | 'ajuste' | 'carga' | 'descarga' | 'recepcion'
+/** Registro (bitácora) de inventario. cantidad con signo: + entra a la sucursal, − sale. */
+export interface MovimientoInventario {
+  id: string; creado_en: string; tipo: TipoMovimiento; cantidad: number; existencia_resultante: number
+  sucursal_id: string; sucursal: string; producto_id: string; sku: string; descripcion: string
+  unidad: string | null; folio: string | null; nota: string | null
+}
+export interface RecepcionPendiente {
+  traspaso_id: string; folio: string; destino_id: string; destino: string; hora_entrega: string; cajas: number
+}
+export interface Inventario {
+  productos: Producto[]
+  sucursales: Sucursal[]
+  existencias: Existencia[]
+  movimientos: MovimientoInventario[] // los 300 más recientes, del más nuevo al más viejo
+  recepciones_pendientes: RecepcionPendiente[] // traspasos entregados sin recepción de inventario
+}
+
+/** Línea de carga a bordo de una unidad (n cajas de un producto). */
+export interface LineaCarga {
+  id: string; producto_id: string | null; sku: string; descripcion: string; presentacion: string | null
+  cantidad: number // cajas
+  peso_kg: number // total de la línea
+  largo_cm: number | null; ancho_cm: number | null; alto_cm: number | null; peso_caja_kg: number | null
+  apilable: boolean; max_apilado: number | null; color: string | null
+  pallet: string | null; traspaso_id: string | null; folio: string | null
+}
+export interface PlanCarga {
+  unidad: {
+    id: string; codigo: string; tipo: TipoUnidad; descripcion: string | null; placa: string | null
+    estado: EstadoUnidad; capacidad_kg: number; modelo_id: string | null; chofer: string | null
+  }
+  modelo: ModeloVehiculo | null
+  lineas: LineaCarga[]
+  totales: {
+    cajas: number; peso_kg: number; volumen_m3: number
+    capacidad_kg: number; volumen_max_m3: number
+    pct_peso: number; pct_volumen: number // 0–100+
+  }
+  /** sucursal de la que se carga: origen del traspaso activo o el CEDIS */
+  origen: Sucursal | null
+  /** productos con existencia en el origen (lo que se puede subir) */
+  disponibles: (Producto & { existencia: number })[]
+  /** traspaso activo (programado o en tránsito) al que se asocia la carga nueva; null = carga sin traspaso */
+  traspaso: { id: string; folio: string; estado: EstadoTraspaso; destino: string } | null
+}
+/** Resumen por unidad para el patio 3D de la flota. */
+export interface UnidadPatio {
+  id: string; codigo: string; tipo: TipoUnidad; estado: EstadoUnidad; modelo_id: string | null
+  capacidad_kg: number; carga_kg: number; cajas: number; chofer: string | null
+}
+
+export const apiCarga = {
+  modelosVehiculo: () => call<ModeloVehiculo[]>('modelos_vehiculo'),
+  patioFlota: () => call<UnidadPatio[]>('patio_flota'),
+  planCarga: (codigo: string) => call<PlanCarga>('plan_carga', { p_codigo: codigo }),
+  /** Cambia el modelo de la unidad (actualiza capacidad). Falla si la carga actual excede la nueva capacidad o volumen. */
+  asignarModelo: (unidadId: string, modeloId: string) => call<PlanCarga>('asignar_modelo', { p_unidad: unidadId, p_modelo: modeloId }),
+  /** Sube n cajas desde el origen: valida peso, volumen y existencia; descuenta inventario y registra movimiento 'carga'. */
+  agregarCarga: (unidadId: string, productoId: string, cantidad: number) =>
+    call<PlanCarga>('agregar_carga', { p_unidad: unidadId, p_producto: productoId, p_cantidad: cantidad }),
+  /** Baja n cajas de una línea (todas si cantidad es null): regresa al inventario del origen con movimiento 'descarga'. */
+  quitarCarga: (lineaId: string, cantidad?: number | null) => call<PlanCarga>('quitar_carga', { p_carga: lineaId, p_cantidad: cantidad ?? null }),
+}
+
+export const apiInventario = {
+  inventario: () => call<Inventario>('inventario'),
+  guardarProducto: (p: {
+    id?: string | null; sku: string; descripcion: string; presentacion?: string | null
+    largo_cm: number; ancho_cm: number; alto_cm: number; peso_kg: number; apilable?: boolean; max_apilado?: number; color?: string | null
+  }) =>
+    call<Inventario>('guardar_producto', {
+      p_id: p.id ?? null, p_sku: p.sku, p_descripcion: p.descripcion, p_presentacion: p.presentacion ?? null,
+      p_largo_cm: p.largo_cm, p_ancho_cm: p.ancho_cm, p_alto_cm: p.alto_cm, p_peso_kg: p.peso_kg,
+      p_apilable: p.apilable ?? true, p_max_apilado: p.max_apilado ?? 5, p_color: p.color ?? null,
+    }),
+  /** entrada (+cantidad), salida (−cantidad, sin quedar en negativo) o ajuste (fija la existencia a cantidad y registra la diferencia). */
+  registrarMovimiento: (m: { sucursal: string; producto: string; tipo: 'entrada' | 'salida' | 'ajuste'; cantidad: number; nota?: string | null }) =>
+    call<Inventario>('registrar_movimiento', {
+      p_sucursal: m.sucursal, p_producto: m.producto, p_tipo: m.tipo, p_cantidad: m.cantidad, p_nota: m.nota ?? null,
+    }),
+  fijarMinimo: (sucursal: string, producto: string, minimo: number) =>
+    call<Inventario>('fijar_minimo', { p_sucursal: sucursal, p_producto: producto, p_minimo: minimo }),
+  /** Recepción de inventario en destino de un traspaso ENTREGADO (separada de la confirmación del chofer). Idempotente. */
+  recibirTraspaso: (traspasoId: string) => call<Inventario>('recibir_traspaso', { p_traspaso: traspasoId }),
+}

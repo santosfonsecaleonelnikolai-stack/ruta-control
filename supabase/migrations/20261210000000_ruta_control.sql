@@ -551,6 +551,32 @@ begin
   return p;
 end $$;
 
+-- Validación de entradas con mensajes en español: la UI muestra el mensaje tal cual,
+-- así que no se deja que lleguen los textos en inglés de las restricciones CHECK / NOT NULL.
+-- Un resultado NULL (p. ej. por un parámetro nulo) también se rechaza.
+create or replace function privado.exigir(p_ok boolean, p_mensaje text) returns void
+language plpgsql as $$
+begin
+  if p_ok is not true then
+    raise exception '%', p_mensaje using errcode = '22023';
+  end if;
+end $$;
+
+-- ["HH:MM","HH:MM"] con horas válidas e inicio < fin. Cualquier otra forma (nulos,
+-- números, "25:00", texto libre, más o menos de 2 elementos) devuelve false.
+create or replace function privado.horario_valido(h jsonb) returns boolean
+language plpgsql immutable as $$
+begin
+  if jsonb_typeof(h) is distinct from 'array' or jsonb_array_length(h) <> 2
+     or jsonb_typeof(h -> 0) <> 'string' or jsonb_typeof(h -> 1) <> 'string'
+     or (h ->> 0) !~ '^\d{1,2}:\d{2}(:\d{2})?$' or (h ->> 1) !~ '^\d{1,2}:\d{2}(:\d{2})?$' then
+    return false;
+  end if;
+  return (h ->> 0)::time < (h ->> 1)::time;
+exception when others then
+  return false;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Datos ficticios de cada espacio demo
 -- ---------------------------------------------------------------------
@@ -963,6 +989,9 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare p public.perfiles; s public.sucursales;
 begin
   p := privado.requiere_operador();
+  perform privado.exigir(coalesce(trim(p_nombre), '') <> '', 'Indica el nombre de la sucursal.');
+  perform privado.exigir(p_lat between -90 and 90 and p_lng between -180 and 180, 'Latitud o longitud fuera de rango.');
+  perform privado.exigir(coalesce(p_tipo, 'sucursal') in ('cedis', 'sucursal'), 'Tipo de sucursal no válido (cedis o sucursal).');
   insert into public.sucursales (espacio_id, nombre, tipo, direccion, lat, lng, nodo_x, nodo_y)
   values (p.espacio_id, trim(p_nombre), coalesce(p_tipo, 'sucursal'), nullif(trim(p_direccion), ''), p_lat, p_lng,
           coalesce(p_nodo_x, 0), coalesce(p_nodo_y, 0))
@@ -976,6 +1005,8 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare p public.perfiles; s public.sucursales;
 begin
   p := privado.requiere_operador();
+  perform privado.exigir(coalesce(trim(p_nombre), '') <> '', 'Indica el nombre de la sucursal.');
+  perform privado.exigir(p_lat between -90 and 90 and p_lng between -180 and 180, 'Latitud o longitud fuera de rango.');
   update public.sucursales set nombre = trim(p_nombre), lat = p_lat, lng = p_lng, direccion = nullif(trim(p_direccion), '')
   where id = p_id and espacio_id = p.espacio_id returning * into s;
   if s.id is null then raise exception 'Sucursal no encontrada.' using errcode = 'P0002'; end if;
@@ -1006,6 +1037,7 @@ begin
   if p_origen = p_destino then raise exception 'El origen y el destino deben ser distintos.' using errcode = '22023'; end if;
   if coalesce(p_cantidad, 0) <= 0 then raise exception 'La cantidad debe ser mayor que cero.' using errcode = '22023'; end if;
   if coalesce(trim(p_mercancia), '') = '' then raise exception 'Indica la mercancía.' using errcode = '22023'; end if;
+  perform privado.exigir(p_peso_kg is null or p_peso_kg >= 0, 'El peso no puede ser negativo.');
   if (select count(*) from public.sucursales where id in (p_origen, p_destino) and espacio_id = p.espacio_id) <> 2 then
     raise exception 'Origen o destino no válidos.' using errcode = 'P0002';
   end if;
@@ -1114,6 +1146,10 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare p public.perfiles;
 begin
   p := privado.requiere_operador();
+  perform privado.exigir(coalesce(trim(p_cruce), '') <> '', 'Indica el cruce del semáforo.');
+  perform privado.exigir(p_lat between -90 and 90 and p_lng between -180 and 180, 'Latitud o longitud fuera de rango.');
+  perform privado.exigir(p_ciclo_seg between 20 and 300, 'El ciclo del semáforo debe durar entre 20 y 300 segundos.');
+  perform privado.exigir(p_rojo_seg >= 0 and p_rojo_seg < p_ciclo_seg, 'La luz roja debe durar menos que el ciclo completo.');
   if p_id is null then
     insert into public.semaforos (espacio_id, cruce, lat, lng, ciclo_seg, rojo_seg, activo)
     values (p.espacio_id, trim(p_cruce), p_lat, p_lng, p_ciclo_seg, p_rojo_seg, coalesce(p_activo, true));
@@ -1146,13 +1182,17 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare p public.perfiles; h jsonb;
 begin
   p := privado.requiere_operador();
-  if jsonb_typeof(p_horarios) <> 'array' then
-    raise exception 'Horarios inválidos: usa [["07:30","08:30"], ...].' using errcode = '22023';
-  end if;
+  perform privado.exigir(coalesce(trim(p_nombre), '') <> '', 'Indica el nombre de la escuela.');
+  perform privado.exigir(p_lat between -90 and 90 and p_lng between -180 and 180, 'Latitud o longitud fuera de rango.');
+  perform privado.exigir(coalesce(p_radio_m, 150) between 20 and 1000, 'El radio de la zona escolar debe estar entre 20 y 1000 m.');
+  perform privado.exigir(coalesce(p_velocidad_kmh, 20) > 0, 'La velocidad en zona escolar debe ser mayor que cero.');
+  perform privado.exigir(coalesce(p_congestion_min, 2) >= 0, 'Los minutos de congestión no pueden ser negativos.');
+  -- Antes: un horario nulo pasaba (["07:30", null] → comparación NULL → IF no se cumple) y se guardaba;
+  -- y "25:00", "abc" o números devolvían errores de conversión en inglés.
+  perform privado.exigir(jsonb_typeof(p_horarios) = 'array', 'Horarios inválidos: usa [["07:30","08:30"], ...].');
   for h in select value from jsonb_array_elements(p_horarios) loop
-    if jsonb_typeof(h) <> 'array' or jsonb_array_length(h) <> 2 or (h ->> 0)::time >= (h ->> 1)::time then
-      raise exception 'Cada horario debe ser ["inicio","fin"] con inicio antes del fin.' using errcode = '22023';
-    end if;
+    perform privado.exigir(privado.horario_valido(h),
+      'Cada horario debe ser ["inicio","fin"] en formato HH:MM, con inicio antes del fin.');
   end loop;
   if p_id is null then
     insert into public.escuelas (espacio_id, nombre, nivel, lat, lng, radio_m, velocidad_kmh, horarios, congestion_min, activo)
@@ -1186,6 +1226,10 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare p public.perfiles;
 begin
   p := privado.requiere_operador();
+  perform privado.exigir(p_velocidad_camion_kmh > 0 and p_velocidad_camioneta_kmh > 0, 'Las velocidades deben ser mayores que cero.');
+  perform privado.exigir(p_radio_semaforo_m > 0, 'El radio de detección de semáforos debe ser mayor que cero.');
+  perform privado.exigir(p_perdida_arranque_seg >= 0, 'La pérdida por frenado y arranque no puede ser negativa.');
+  perform privado.exigir(p_factor_rodeo >= 1, 'El factor de rodeo debe ser 1 o mayor.');
   insert into public.parametros_eta (espacio_id, velocidad_camion_kmh, velocidad_camioneta_kmh, radio_semaforo_m,
       perdida_arranque_seg, factor_rodeo)
   values (p.espacio_id, p_velocidad_camion_kmh, p_velocidad_camioneta_kmh, p_radio_semaforo_m, p_perdida_arranque_seg, p_factor_rodeo)

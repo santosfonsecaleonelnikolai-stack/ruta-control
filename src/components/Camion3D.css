@@ -1,0 +1,712 @@
+/* ============ Camion3D: modelo 3D simplificado con CSS 3D ============ */
+.c3d {
+  container-type: inline-size;
+  container-name: c3d;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ---------- Escena ---------- */
+.c3d-escena {
+  position: relative;
+  height: 340px;
+  border-radius: var(--rc-radio, 12px);
+  border: 1px solid var(--rc-gris-200, #e5e5e5);
+  background:
+    radial-gradient(120% 70% at 50% 108%, #e9e9e9 0%, rgba(233, 233, 233, 0) 60%),
+    linear-gradient(180deg, #ffffff 0%, #f6f6f6 55%, #ececec 100%);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.c3d-escena--arrastrando {
+  cursor: grabbing;
+}
+.c3d-escena:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--rc-rojo, #c41230) 45%, transparent);
+  outline-offset: 2px;
+}
+
+.c3d-sup {
+  position: absolute;
+  inset: 10px 10px auto 10px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 2;
+  pointer-events: none;
+}
+.c3d-placa {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--rc-gris-200, #e5e5e5);
+  font-size: 12.5px;
+  color: var(--rc-gris-700, #404040);
+}
+.c3d-placa-tipo {
+  font-weight: 600;
+}
+
+.c3d-ayuda {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--rc-gris-600, #525252);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  z-index: 2;
+  pointer-events: none;
+}
+.c3d-ayuda svg {
+  flex: none;
+}
+
+.c3d-lienzo {
+  position: absolute;
+  inset: 0;
+  perspective: 1100px;
+  perspective-origin: 50% 42%;
+}
+.c3d-mundo {
+  --c3d-s: 1.12;
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.c3d--camioneta .c3d-mundo {
+  --c3d-s: 1.3;
+}
+.c3d-escena--arrastrando .c3d-mundo {
+  transition: none;
+}
+
+/* Escala responsiva según el ancho del componente */
+@container c3d (max-width: 560px) {
+  .c3d-mundo {
+    --c3d-s: 0.95;
+  }
+  .c3d--camioneta .c3d-mundo {
+    --c3d-s: 1.1;
+  }
+}
+@container c3d (max-width: 430px) {
+  .c3d-escena {
+    height: 300px;
+  }
+  .c3d-mundo {
+    --c3d-s: 0.78;
+  }
+  .c3d--camioneta .c3d-mundo {
+    --c3d-s: 0.92;
+  }
+  .c3d-ayuda span {
+    font-size: 11px;
+  }
+}
+/* Pistas de teclado: ocultas a la vista en pantallas angostas o táctiles (siguen disponibles para lectores de pantalla) */
+@container c3d (max-width: 430px) {
+  .c3d-ayuda-teclado {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+@media (pointer: coarse) {
+  .c3d-ayuda-teclado {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+@container c3d (max-width: 340px) {
+  .c3d-mundo {
+    --c3d-s: 0.66;
+  }
+  .c3d--camioneta .c3d-mundo {
+    --c3d-s: 0.8;
+  }
+}
+
+/* ---------- Primitivas ---------- */
+.c3d-obj {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+}
+.c3d-cara {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+}
+
+/* ---------- Sombra ---------- */
+.c3d-sombra {
+  background: radial-gradient(closest-side, rgba(23, 23, 23, 0.28), rgba(23, 23, 23, 0.1) 60%, rgba(23, 23, 23, 0) 100%);
+  overflow: visible;
+}
+
+/* ---------- Chasis, defensa ---------- */
+.c3d-chasis .c3d-cara {
+  background: #2b2b2b;
+}
+.c3d-chasis .c3d-cara--techo {
+  background: #3a3a3a;
+}
+.c3d-defensa .c3d-cara {
+  background: #3b3b3b;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}
+.c3d-defensa .c3d-cara--techo {
+  background: #555;
+}
+
+/* ---------- Ruedas ---------- */
+.c3d-rueda-disco {
+  border-radius: 50%;
+  background: #1c1c1c;
+}
+.c3d-rueda-disco--ext {
+  background: radial-gradient(circle, #d4d4d4 0 13%, #8f8f8f 14% 22%, #b9b9b9 23% 36%, #262626 38% 100%);
+  box-shadow: inset 0 0 0 2px #111;
+}
+.c3d-rueda-banda {
+  background: #232323;
+}
+.c3d-rueda-banda:nth-child(even) {
+  background: #2e2e2e;
+}
+
+/* ---------- Cabina ---------- */
+.c3d-cabina .c3d-cara {
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.1);
+}
+.c3d-cabina .c3d-cara--techo {
+  background: #f1f1f1;
+}
+.c3d-cabina .c3d-cara--izq {
+  background: #e6e6e6;
+}
+.c3d-cabina .c3d-cab-frente {
+  background: #f4f4f4;
+}
+.c3d-cab-frente .c3d-franja {
+  top: 60%;
+}
+
+.c3d-parabrisas {
+  position: absolute;
+  top: 9%;
+  left: 7%;
+  right: 7%;
+  height: 40%;
+  border-radius: 6px 6px 3px 3px;
+  background: linear-gradient(160deg, #4b5563 0%, #1f2937 45%, #111827 100%);
+  box-shadow: inset 0 0 0 2px #0b0b0b;
+}
+.c3d-parabrisas::after {
+  content: '';
+  position: absolute;
+  top: 12%;
+  left: 10%;
+  width: 26%;
+  height: 70%;
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0));
+  transform: skewX(-14deg);
+}
+.c3d-cab-frente--van .c3d-parabrisas {
+  top: 8%;
+  height: 46%;
+}
+
+.c3d-parrilla {
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  bottom: 10%;
+  height: 20%;
+  border-radius: 3px;
+  background: repeating-linear-gradient(180deg, #2a2a2a 0 3px, #575757 3px 5px);
+}
+.c3d-parrilla--van {
+  left: 28%;
+  right: 28%;
+  top: 18%;
+  bottom: auto;
+  height: 46%;
+}
+.c3d-faro {
+  position: absolute;
+  bottom: 14%;
+  width: 16%;
+  height: 11%;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #fffbe6, #e7e2c8);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+}
+.c3d-cofre .c3d-faro {
+  bottom: auto;
+  top: 26%;
+  height: 26%;
+}
+.c3d-faro--a {
+  left: 8%;
+}
+.c3d-faro--b {
+  right: 8%;
+}
+
+.c3d-franja {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 58%;
+  height: 8px;
+  background: var(--rc-rojo, #c41230);
+}
+
+/* lado de la cabina; --espejo invierte para el costado opuesto */
+.c3d-cab-lado {
+  position: absolute;
+  inset: 0;
+}
+.c3d-cab-lado--espejo {
+  transform: scaleX(-1);
+}
+.c3d-ventana {
+  position: absolute;
+  top: 9%;
+  right: 7%;
+  width: 44%;
+  height: 34%;
+  border-radius: 3px 8px 3px 3px;
+  background: linear-gradient(160deg, #4b5563, #111827);
+  box-shadow: inset 0 0 0 2px #0b0b0b;
+}
+.c3d-cab-lado--van .c3d-ventana {
+  width: 62%;
+  height: 30%;
+}
+.c3d-puerta-cab {
+  position: absolute;
+  top: 5%;
+  right: 4%;
+  width: 52%;
+  bottom: 8%;
+  border: 1px solid rgba(23, 23, 23, 0.18);
+  border-radius: 3px;
+}
+.c3d-cab-lado--van .c3d-puerta-cab {
+  width: 70%;
+}
+.c3d-manija {
+  position: absolute;
+  top: 50%;
+  left: 52%;
+  width: 9%;
+  height: 3px;
+  border-radius: 2px;
+  background: #6b6b6b;
+}
+.c3d-cab-lado--van .c3d-manija {
+  left: 34%;
+}
+.c3d-cab-lado .c3d-franja {
+  top: 60%;
+}
+.c3d-cab-lado--van .c3d-franja {
+  top: 68%;
+}
+
+/* ---------- Cofre (camioneta) ---------- */
+.c3d-cofre .c3d-cara {
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.1);
+}
+.c3d-cofre .c3d-cara--techo {
+  background: #f1f1f1;
+}
+.c3d-cofre .c3d-cara--der {
+  background: #f4f4f4;
+}
+.c3d-franja--cofre {
+  top: 28%;
+}
+
+/* ---------- Caja de carga ---------- */
+.c3d-caja .c3d-cara {
+  transition:
+    background-color 0.45s ease,
+    border-color 0.45s ease,
+    box-shadow 0.45s ease;
+}
+.c3d-pared {
+  border: 1.5px solid transparent;
+}
+.c3d-pared--lado {
+  background-color: #ffffff;
+  background-image: repeating-linear-gradient(90deg, transparent 0 23px, rgba(23, 23, 23, 0.045) 23px 24px);
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.12);
+}
+.c3d-pared--techo {
+  background-color: #f2f2f2;
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.1);
+}
+.c3d-pared--mampara {
+  background: #e9e9e9;
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.12);
+}
+.c3d-piso-caja {
+  background: repeating-linear-gradient(90deg, #cfc9c1 0 11px, #bfb8ae 11px 12px);
+}
+
+.c3d-rotulo {
+  position: absolute;
+  inset: 8% 8% 24% 8%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  transition: opacity 0.35s ease;
+  line-height: 1;
+}
+.c3d-logo {
+  font-family: var(--rc-fuente, system-ui, sans-serif);
+  font-size: 40px;
+  font-weight: 900;
+  letter-spacing: -2px;
+  color: var(--rc-rojo, #c41230);
+}
+.c3d-marca {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--rc-gris-600, #525252);
+}
+.c3d-codigo {
+  margin-top: 6px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--rc-texto, #171717);
+  color: #ffffff;
+  font-family: var(--rc-mono, monospace);
+  font-size: 14px;
+  font-weight: 700;
+}
+.c3d--camioneta .c3d-logo {
+  font-size: 30px;
+}
+.c3d--camioneta .c3d-marca {
+  font-size: 7.5px;
+}
+.c3d--camioneta .c3d-codigo {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.c3d-franja--caja {
+  top: auto;
+  bottom: 9%;
+  height: 9px;
+  transition: opacity 0.35s ease;
+}
+
+/* Puertas traseras */
+.c3d-puerta {
+  background: #f7f7f7;
+  box-shadow: inset 0 0 0 1px rgba(23, 23, 23, 0.16);
+  transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+.c3d-puerta--a {
+  transform-origin: 0 50%;
+}
+.c3d-puerta--b {
+  transform-origin: 100% 50%;
+}
+.c3d-puerta-barra {
+  position: absolute;
+  top: 6%;
+  bottom: 6%;
+  width: 3px;
+  border-radius: 2px;
+  background: #9a9a9a;
+}
+.c3d-puerta--a .c3d-puerta-barra {
+  right: 14%;
+}
+.c3d-puerta--b .c3d-puerta-barra {
+  left: 14%;
+}
+.c3d-puerta::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 9%;
+  height: 9px;
+  background: var(--rc-rojo, #c41230);
+}
+.c3d-puerta-codigo {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--rc-mono, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--rc-texto, #171717);
+}
+
+/* Caja abierta: paredes translúcidas para ver la carga */
+.c3d--abierto .c3d-pared--lado,
+.c3d--abierto .c3d-pared--techo {
+  background-color: rgba(255, 255, 255, 0.08);
+  background-image: none;
+  border-color: rgba(196, 18, 48, 0.55);
+  box-shadow: inset 0 0 18px rgba(196, 18, 48, 0.06);
+}
+.c3d--abierto .c3d-rotulo,
+.c3d--abierto .c3d-franja--caja {
+  opacity: 0.1;
+}
+
+/* ---------- Carga ---------- */
+.c3d-carga .c3d-cara {
+  animation: c3d-aparece 0.45s ease-out both;
+}
+@keyframes c3d-aparece {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Pallet de madera */
+.c3d-pallet .c3d-cara {
+  background: #b07c45;
+}
+.c3d-pallet .c3d-cara--techo {
+  background: repeating-linear-gradient(90deg, #cf9f66 0 7px, #7d5129 7px 9px);
+}
+.c3d-pallet-num {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 100%;
+  padding: 0 2px;
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--rc-texto, #171717);
+  font-family: var(--rc-mono, monospace);
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 10px;
+  white-space: nowrap;
+}
+.c3d-pallet .c3d-pallet-lado {
+  background:
+    linear-gradient(#c08a52, #c08a52) top / 100% 30% no-repeat,
+    linear-gradient(#9a6a38, #9a6a38) bottom / 100% 22% no-repeat,
+    linear-gradient(90deg, #a87442 0 14%, #3a2817 14% 43%, #a87442 43% 57%, #3a2817 57% 86%, #a87442 86%);
+}
+
+/* Cajas de cartón */
+.c3d-carton .c3d-cara {
+  background: #c99c64;
+  border: 1px solid rgba(92, 61, 28, 0.38);
+}
+.c3d-carton .c3d-cara--techo {
+  background:
+    linear-gradient(90deg, transparent 42%, rgba(150, 102, 50, 0.55) 42% 58%, transparent 58%),
+    #dbb47e;
+}
+.c3d-carton .c3d-cara--der,
+.c3d-carton .c3d-cara--izq {
+  background: #b88a53;
+}
+.c3d-carton .c3d-cara--frente::after {
+  content: '';
+  position: absolute;
+  right: 14%;
+  top: 22%;
+  width: 28%;
+  height: 22%;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+/* ---------- Controles ---------- */
+.c3d-controles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.c3d-giro {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.c3d-btn-icono {
+  min-width: 36px;
+  justify-content: center;
+}
+.c3d-btn-restablecer[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+  background: transparent;
+}
+/* Objetivos táctiles de 44px en pantallas angostas o con puntero grueso */
+@container c3d (max-width: 560px) {
+  .c3d-controles .rc-btn {
+    min-height: 44px;
+  }
+  .c3d-controles .c3d-btn-icono {
+    min-width: 44px;
+  }
+}
+@media (pointer: coarse) {
+  .c3d-controles .rc-btn {
+    min-height: 44px;
+  }
+  .c3d-controles .c3d-btn-icono {
+    min-width: 44px;
+  }
+}
+
+.c3d-resumen {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13.5px;
+  color: var(--rc-gris-700, #404040);
+}
+.c3d-resumen li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.c3d-resumen svg {
+  color: var(--rc-gris-500, #737373);
+  flex: none;
+}
+.c3d-resumen-nota {
+  color: var(--rc-gris-600, #525252);
+  font-size: 12.5px;
+}
+
+/* ---------- Ocupación ---------- */
+.c3d-ocupacion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.c3d-ocupacion-cab {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--rc-gris-600, #525252);
+}
+.c3d-ocupacion-cab strong {
+  color: var(--rc-texto, #171717);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.c3d-barra {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--rc-gris-100, #efefef);
+  box-shadow: inset 0 0 0 1px var(--rc-gris-200, #e5e5e5);
+  overflow: hidden;
+}
+.c3d-barra-relleno {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--rc-rojo, #c41230);
+  transition: width 0.5s ease;
+}
+.c3d-ocupacion--exceso .c3d-barra-relleno {
+  background: repeating-linear-gradient(135deg, var(--rc-rojo-osc, #9b0e26) 0 6px, var(--rc-rojo, #c41230) 6px 12px);
+}
+.c3d-aviso {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rc-rojo-osc, #9b0e26);
+}
+.c3d-aviso--alto {
+  color: var(--rc-ambar, #b45309);
+}
+.c3d-aviso--info {
+  font-weight: 500;
+  color: var(--rc-gris-700, #404040);
+}
+.c3d-aviso svg {
+  flex: none;
+}
+
+/* ---------- Movimiento reducido ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .c3d-mundo,
+  .c3d-puerta,
+  .c3d-caja .c3d-cara,
+  .c3d-rotulo,
+  .c3d-franja--caja,
+  .c3d-barra-relleno {
+    transition: none !important;
+  }
+  .c3d-carga .c3d-cara {
+    animation: none !important;
+  }
+}

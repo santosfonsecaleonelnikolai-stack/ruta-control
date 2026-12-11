@@ -1,0 +1,498 @@
+/* Detalle de unidad (/flota/:codigo). Prefijo: .cam-* */
+
+.cam-pagina,
+.cam-contenido {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* ---------- Migas ---------- */
+.cam-migas ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: var(--rc-gris-600);
+}
+.cam-migas li + li::before {
+  content: '/';
+  margin-right: 6px;
+  color: var(--rc-gris-400);
+}
+.cam-migas a {
+  color: var(--rc-gris-700);
+  font-weight: 550;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.cam-migas a:hover {
+  color: var(--rc-rojo);
+  text-decoration-thickness: 2px;
+}
+.cam-migas [aria-current='page'] {
+  color: var(--rc-texto);
+  font-weight: 650;
+}
+
+/* ---------- Cabecera ---------- */
+.cam-cabecera {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cam-cabecera .rc-encabezado {
+  margin: 4px 0 0;
+  align-items: center;
+}
+.cam-titulo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.cam-titulo .rc-chip {
+  font-size: 13.5px;
+  padding: 4px 12px;
+  letter-spacing: 0;
+}
+.cam-datos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  margin: 0;
+  font-size: 14.5px;
+}
+.cam-datos > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px;
+  border-left: 1px solid var(--rc-gris-300);
+}
+.cam-datos > div:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.cam-datos dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rc-gris-600);
+}
+.cam-datos dt svg {
+  color: var(--rc-gris-500);
+  flex: none;
+}
+.cam-datos dd {
+  margin: 0;
+  font-weight: 600;
+}
+.cam-datos a {
+  color: var(--rc-texto);
+}
+.cam-datos a:hover {
+  color: var(--rc-rojo);
+}
+.cam-datos-llegada dd {
+  font-variant-numeric: tabular-nums;
+}
+.cam-sin-chofer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--rc-gris-700);
+}
+.cam-btn-sub {
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+/* ---------- Rejilla principal ---------- */
+.cam-rejilla {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* ---------- Tarjeta modelo ---------- */
+.cam-modelo {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cam-modelo-cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--rc-gris-200);
+}
+.cam-pestanas {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--rc-gris-300);
+  border-radius: 12px;
+  background: var(--rc-gris-50);
+}
+.cam-pestanas button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--rc-gris-700);
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.cam-pestanas button:hover:not(.is-activa) {
+  background: var(--rc-blanco);
+  color: var(--rc-texto);
+}
+.cam-pestanas button.is-activa {
+  background: var(--rc-rojo);
+  color: var(--rc-blanco);
+  box-shadow: 0 1px 2px rgba(23, 23, 23, 0.15);
+}
+.cam-modelo-lienzo {
+  flex: 1;
+  min-height: 300px;
+  padding: 12px;
+  background: var(--rc-fondo);
+}
+.cam-modelo-pie,
+.cam-ruta-pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 0;
+  padding: 14px 18px;
+  border-top: 1px solid var(--rc-gris-200);
+}
+.cam-dato {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 22px;
+  border-left: 1px solid var(--rc-gris-200);
+}
+.cam-dato:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.cam-dato > svg {
+  flex: none;
+  color: var(--rc-gris-600);
+}
+.cam-dato > div {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.cam-dato span {
+  font-size: 13px;
+  color: var(--rc-gris-600);
+}
+.cam-dato strong {
+  font-size: 21px;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.cam-ocupacion {
+  flex: 1 1 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 22px;
+  border-left: 1px solid var(--rc-gris-200);
+  min-width: 140px;
+}
+.cam-ocupacion-txt {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--rc-gris-600);
+}
+.cam-ocupacion-txt strong {
+  color: var(--rc-texto);
+  font-variant-numeric: tabular-nums;
+}
+.cam-barra {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--rc-gris-100);
+  overflow: hidden;
+}
+.cam-barra span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--rc-rojo);
+  transition: width 0.3s;
+}
+.cam-ocupacion--exceso .cam-barra span {
+  background: repeating-linear-gradient(135deg, var(--rc-rojo) 0 6px, var(--rc-rojo-osc) 6px 12px);
+}
+.cam-sobrepeso {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--rc-rojo-osc);
+}
+
+/* ---------- Tarjeta ruta ---------- */
+.cam-ruta {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cam-ruta .rc-tarjeta-cab {
+  align-items: center;
+}
+.cam-mapa {
+  border-radius: 0;
+}
+.cam-dato strong.cam-hora {
+  font-size: 26px;
+}
+.cam-dato--parada em {
+  font-style: normal;
+  color: var(--rc-rojo);
+}
+.cam-dato--parada > svg {
+  color: var(--rc-rojo);
+}
+.cam-dato--hecho > svg {
+  color: var(--rc-texto);
+}
+.cam-ruta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  padding-left: 16px;
+}
+.cam-desglose {
+  padding: 0 18px 16px;
+}
+.cam-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--rc-gris-200);
+  font-size: 12px;
+  color: var(--rc-gris-700);
+}
+.cam-leyenda span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cam-ley-linea {
+  display: inline-block;
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rc-rojo);
+}
+.cam-ley-linea--punteada {
+  border-radius: 0;
+  background: repeating-linear-gradient(90deg, var(--rc-rojo) 0 4px, transparent 4px 7px);
+}
+
+/* ---------- Mercancía ---------- */
+.cam-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cam-chips .rc-chip {
+  font-size: 13.5px;
+  padding: 4px 12px;
+}
+.cam-tabla .cam-der {
+  text-align: right;
+}
+.cam-tabla tfoot th,
+.cam-tabla tfoot td {
+  padding: 10px 12px;
+  border-top: 1px solid var(--rc-gris-200);
+  background: var(--rc-fondo);
+  font-size: 13.5px;
+  text-align: left;
+}
+.cam-tabla tfoot .cam-der {
+  text-align: right;
+}
+/* Folios enlazados: color + subrayado (no solo color, WCAG 1.4.1). */
+.cam-enlace-folio {
+  color: var(--rc-rojo);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.cam-enlace-folio:hover {
+  color: var(--rc-rojo-osc);
+  text-decoration-thickness: 2px;
+}
+.cam-mercancia .rc-tabla-envoltura:focus-visible {
+  outline-offset: -3px;
+}
+
+/* ---------- Traspasos ---------- */
+.cam-traspasos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cam-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'principal estado'
+    'detalle estado';
+  gap: 4px 16px;
+  align-items: center;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--rc-gris-100);
+}
+.cam-tr:last-child {
+  border-bottom: 0;
+}
+.cam-tr-principal {
+  grid-area: principal;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.cam-tr-folio {
+  font-size: 15px;
+}
+.cam-tr-ruta {
+  font-weight: 600;
+}
+.cam-tr-detalle {
+  grid-area: detalle;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  font-size: 13px;
+}
+.cam-tr-detalle span + span::before {
+  content: '·';
+  margin: 0 8px;
+  color: var(--rc-gris-400);
+}
+.cam-tr-estado {
+  grid-area: estado;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ---------- Responsivo ---------- */
+@media (max-width: 1100px) {
+  .cam-rejilla {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* En una columna, la ruta y la llegada estimada van antes que el modelo 3D. */
+  .cam-ruta {
+    order: -1;
+  }
+}
+@media (max-width: 640px) {
+  .cam-cabecera .rc-encabezado h1 {
+    font-size: 24px;
+  }
+  .cam-cabecera .rc-acciones {
+    width: 100%;
+  }
+  .cam-cabecera .rc-acciones > * {
+    flex: 1 1 auto;
+  }
+  .cam-datos {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+  }
+  .cam-datos > div {
+    padding: 0;
+    border-left: 0;
+    flex-wrap: wrap;
+  }
+  .cam-pestanas {
+    width: 100%;
+  }
+  .cam-pestanas button {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+  .cam-migas a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 4px;
+  }
+  .cam-ruta-chips {
+    flex-basis: 100%;
+    margin-left: 0;
+    padding-left: 0;
+  }
+  .cam-btn-sub {
+    display: none;
+  }
+  .cam-modelo-lienzo {
+    min-height: 240px;
+    padding: 8px;
+  }
+  .cam-dato {
+    padding: 0 14px;
+  }
+  .cam-ocupacion {
+    flex-basis: 100%;
+    padding-left: 0;
+    border-left: 0;
+  }
+  .cam-tr {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'principal'
+      'detalle'
+      'estado';
+    padding: 12px 14px;
+  }
+  .cam-tr-estado {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 400px) {
+  .cam-datos {
+    grid-template-columns: 1fr;
+  }
+}

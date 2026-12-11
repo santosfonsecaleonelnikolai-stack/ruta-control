@@ -1,16 +1,20 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { ArrowLeftRight, BarChart3, Database, Home, RotateCcw, Route, Smartphone, Truck, HardDrive } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, Boxes, LayoutDashboard, Satellite, Database, Home, Package, RotateCcw, Route, Smartphone, Truck, HardDrive } from 'lucide-react'
 import { useSesion } from '../lib/session'
 import { Boton } from './ui'
 
 const NAV = [
   { to: '/', label: 'Inicio', icono: Home, end: true },
+  { to: '/tablero', label: 'Tablero', icono: LayoutDashboard },
   { to: '/flota', label: 'Flota', icono: Truck },
+  { to: '/carga', label: 'Carga 3D', icono: Package },
+  { to: '/inventario', label: 'Inventario', icono: Boxes },
   { to: '/rutas', label: 'Rutas', icono: Route },
   { to: '/traspasos', label: 'Traspasos', icono: ArrowLeftRight },
   { to: '/chofer', label: 'Chofer', icono: Smartphone },
   { to: '/reportes', label: 'Reportes', icono: BarChart3 },
+  { to: '/gps', label: 'GPS', icono: Satellite },
 ]
 
 function Nav() {
