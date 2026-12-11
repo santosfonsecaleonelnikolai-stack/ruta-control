@@ -1,4 +1,4 @@
-# Publica Ruta Control en GitHub Pages en cada push a main.
+# Publica Ruta Control en GitHub Pages en cada push a main o master.
 # Las llaves públicas de Supabase se leen de las variables del repositorio
 # (Settings → Secrets and variables → Actions → Variables). Si faltan, la app
 # se publica igual y corre en modo local (Postgres en el navegador con PGlite).
@@ -6,7 +6,7 @@ name: Desplegar en GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
